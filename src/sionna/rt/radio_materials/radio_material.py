@@ -1159,21 +1159,23 @@ class RadioMaterial(RadioMaterialBase):
         r_n_real = w_n_out @ r_n_real @ w_n_in
         r_n_imag = w_n_out @ r_n_imag @ w_n_in
 
-        # For wide exterior angles, i.e., n*pi > pi + phi', then R_n = -I
-        wide_exterior = exterior_angle > dr.pi + phi_prime
-        r_n_real = dr.select(wide_exterior, mi.Matrix2f(-1, 0, 0, -1), r_n_real)
-        r_n_imag = dr.select(wide_exterior, mi.Matrix2f(0, 0, 0, 0), r_n_imag)
+        # Assemble the diffraction matrix in the (phi, beta) edge frames
+        # following Kouyoumjian and Pathak:
+        #   M = -[(d1 + d2) I + Gamma_0 d4 + Gamma_n d3],  Gamma_f = -R_f
+        # where d4 carries the reflection boundary of the 0-face and d3 that
+        # of the n-face. For a perfect conductor, R_f = diag(-1, +1) in these
+        # frames, and M = diag(-D_h, -D_s) with the soft and hard
+        # coefficients D_s,h = d1 + d2 -/+ (d3 + d4).
+        d12 = d1 + d2
+        r_0_d4_real = r_0_real*d4.real - r_0_imag*d4.imag
+        r_0_d4_imag = r_0_imag*d4.real + r_0_real*d4.imag
+        r_n_d3_real = r_n_real*d3.real - r_n_imag*d3.imag
+        r_n_d3_imag = r_n_imag*d3.real + r_n_real*d3.imag
 
-        # Apply diffraction coefficients
-        d14 = d1 - d4
-        d23 = d2 - d3
-        r_0_real_d14 = r_0_real*d14.real - r_0_imag*d14.imag
-        r_0_imag_d14 = r_0_imag*d14.real + r_0_real*d14.imag
-        r_n_real_d23 = r_n_real*d23.real - r_n_imag*d23.imag
-        r_n_imag_d23 = r_n_imag*d23.real + r_n_real*d23.imag
-
-        real = r_0_real_d14 + r_n_real_d23
-        imag = r_0_imag_d14 + r_n_imag_d23
+        real = mi.Matrix2f(-d12.real, 0., 0., -d12.real) \
+            + r_0_d4_real + r_n_d3_real
+        imag = mi.Matrix2f(-d12.imag, 0., 0., -d12.imag) \
+            + r_0_d4_imag + r_n_d3_imag
 
         # Embed into to_world transformation
         ki_world = to_world@ki_local

@@ -3,15 +3,19 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 
+import os
+import tempfile
+
 import pytest
 import numpy as np
 import mitsuba as mi
 from scipy.constants import speed_of_light
+from scipy.special import fresnel
 
 import sionna.rt
-from sionna.rt import (load_scene, PathSolver, Transmitter, Receiver,
-                       PlanarArray, ITURadioMaterial, InteractionType,
-                       DirectivePattern)
+from sionna.rt import (load_scene, load_scene_from_string, PathSolver,
+                       Transmitter, Receiver, PlanarArray, ITURadioMaterial,
+                       InteractionType, DirectivePattern)
 from sionna.rt.utils import (itu_coefficients_single_layer_slab,
                              complex_relative_permittivity, rotation_matrix,
                              jones_vec_dot)
@@ -508,3 +512,189 @@ def test_diffuse_probability_compensation_unbiased():
 
     print(power_mixed, power_diffuse_only)
     assert np.isclose(power_mixed, power_diffuse_only, rtol=0.05)
+
+###########################################
+# Wedge diffraction coefficients
+###########################################
+# Fixture and Kouyoumjian-Pathak (KP) reference as posted with the
+# reproductions of NVlabs/sionna-rt issues #84 and #85: a 90-degree wedge
+# (exterior angle 3*pi/2, i.e., n = 1.5) made of two zero-thickness quads
+# sharing an edge along the z-axis, ITU metal, 5.25 GHz, single-antenna
+# isotropic arrays, diffraction only.
+
+_WEDGE_FC = 5.25e9
+_WEDGE_LAM = speed_of_light / _WEDGE_FC
+
+
+def _wedge_scene(polarization, n_faces):
+    """Scene with a wedge (``n_faces=2``) or a bare half-plane
+    (``n_faces=1``) whose edge is the z-axis, made of ITU metal."""
+    quads = [[(-50, 0, -50), (0, 0, -50), (0, 0, 50), (-50, 0, 50)],
+             [(0, -50, -50), (0, -50, 50), (0, 0, 50), (0, 0, -50)]][:n_faces]
+    verts, faces = {}, []
+    for quad in quads:
+        # The shared edge is traversed in opposite directions by the two
+        # quads, so that Sionna sees a single wedge and not two free edges.
+        idx = [verts.setdefault(p, len(verts) + 1) for p in quad]
+        faces += [(idx[0], idx[1], idx[2]), (idx[0], idx[2], idx[3])]
+    tmp = tempfile.mkdtemp()
+    obj = os.path.join(tmp, "wedge.obj")
+    with open(obj, "w", encoding="utf-8") as f:
+        f.writelines([f"v {p[0]} {p[1]} {p[2]}\n" for p in verts]
+                     + [f"f {t[0]} {t[1]} {t[2]}\n" for t in faces])
+    xml = ('<scene version="2.1.0">'
+           '<bsdf type="itu-radio-material" id="m">'
+           '<string name="type" value="metal"/>'
+           '<float name="thickness" value="0.1"/></bsdf>'
+           f'<shape type="obj"><string name="filename" value="{obj}"/>'
+           '<boolean name="face_normals" value="true"/>'
+           '<ref id="m" name="bsdf"/></shape></scene>')
+    scene = load_scene_from_string(xml, remove_duplicate_vertices=True)
+    scene.frequency = _WEDGE_FC
+    scene.tx_array = PlanarArray(num_rows=1, num_cols=1, pattern="iso",
+                                 polarization=polarization)
+    scene.rx_array = scene.tx_array
+    return scene
+
+
+def _wedge_pos(phi_deg, r):
+    """Point at angle ``phi`` from the 0-face through the exterior, at the
+    distance ``r`` from the edge, in the plane z = 0."""
+    phi = np.radians(phi_deg)
+    return [float(-r * np.cos(phi)), float(r * np.sin(phi)), 0.0]
+
+
+def _wedge_path_a(polarization, n_faces, tx_pos, rx_pos, chain, **kwargs):
+    """Complex amplitude of the path made of the ``chain`` interaction types
+    computed on the wedge, or `None` if there is no such path."""
+    scene = _wedge_scene(polarization, n_faces)
+    scene.add(Transmitter("tx", tx_pos))
+    scene.add(Receiver("rx", rx_pos))
+    args = {"max_depth": 1, "los": False, "specular_reflection": False,
+            "refraction": False, "diffraction": True,
+            "edge_diffraction": (n_faces == 1), "samples_per_src": 200000,
+            "seed": 1}
+    args.update(kwargs)
+    paths = PathSolver(deterministic=True)(scene, **args)
+
+    a = _complex_a(paths).reshape(-1)
+    valid = paths.valid.numpy().reshape(-1)
+    interactions = paths.interactions.numpy().reshape(-1, valid.size)
+    vertices = paths.vertices.numpy().reshape(-1, valid.size, 3)
+
+    for k in np.flatnonzero(valid):
+        path_chain = tuple(int(c) for c in interactions[:, k] if c)
+        if path_chain != chain:
+            continue
+        if chain == (InteractionType.DIFFRACTION,) and \
+                np.abs(vertices[0, k, :2]).max() > 1e-3:
+            # Diffraction at an edge of the 100 m quads, not at the wedge
+            continue
+        return a[k]
+    return None
+
+
+def _utd_transition_function(x):
+    """UTD transition function F(x) = 2j sqrt(x) e^{jx} int e^{-jt^2} dt."""
+    s, c = fresnel(np.sqrt(x) * np.sqrt(2 / np.pi))
+    return 2j * np.sqrt(x) * np.exp(1j * x) * np.sqrt(np.pi / 2) * \
+        ((0.5 - c) - 1j * (0.5 - s))
+
+
+def _kp_wedge(phi_prime, phi, s_prime, s, n):
+    """Soft and hard Kouyoumjian-Pathak coefficients [sqrt(m)] of a
+    perfectly conducting wedge for edge-perpendicular incidence
+    (beta0 = pi/2). ``D_s,h = d1 + d2 -/+ (d3 + d4)``."""
+    l = s * s_prime / (s + s_prime)
+    k = 2 * np.pi / _WEDGE_LAM
+    factor = -np.exp(-1j * np.pi / 4) / (2 * n * np.sqrt(2 * np.pi * k))
+
+    def term(angle, sign):
+        n_int = np.round((angle + sign * np.pi) / (2 * n * np.pi))
+        arg = 2 * np.cos((2 * n * np.pi * n_int - angle) / 2) ** 2
+        return _utd_transition_function(k * l * arg) / \
+            np.tan((np.pi + sign * angle) / (2 * n))
+
+    d12 = term(phi - phi_prime, 1) + term(phi - phi_prime, -1)
+    d34 = term(phi + phi_prime, 1) + term(phi + phi_prime, -1)
+    return factor * (d12 - d34), factor * (d12 + d34)
+
+
+@pytest.mark.parametrize("phi_prime, phi", [(120, 166), (150, 125), (150, 260)])
+def test_wedge_diffraction_matches_kouyoumjian_pathak(phi_prime, phi):
+    r"""Diffracted amplitude matches the KP PEC wedge coefficient.
+
+    For a vertical edge and horizontal rays, the V polarization selects the
+    soft mode :math:`D_s` and the H polarization the hard mode
+    :math:`D_h`. With :math:`G = \lambda/(4\pi\sqrt{s s'(s+s')})`, the
+    amplitude of both modes must be :math:`G|D|`. The geometries have the
+    transmitter illuminating both faces, so that the reciprocity defect of
+    issue #84 does not mask the hard-mode defect of issue #85.
+    """
+    s_prime, s, n = 3.0, 4.0, 1.5
+    d_soft, d_hard = _kp_wedge(np.radians(phi_prime), np.radians(phi),
+                               s_prime, s, n)
+    spreading = _WEDGE_LAM / (4 * np.pi * np.sqrt(s * s_prime * (s + s_prime)))
+
+    for polarization, coefficient in (("V", d_soft), ("H", d_hard)):
+        a = _wedge_path_a(polarization, 2, _wedge_pos(phi_prime, s_prime),
+                          _wedge_pos(phi, s), (InteractionType.DIFFRACTION,))
+        assert a is not None
+        # ITU metal is not a perfect conductor, hence the 2% tolerance
+        assert np.isclose(abs(a), spreading * abs(coefficient), rtol=0.02)
+
+
+@pytest.mark.parametrize("phi_prime, phi", [(60, 100), (30, 240), (150, 80)])
+def test_wedge_diffraction_is_reciprocal(phi_prime, phi):
+    """Diffracted amplitude is unchanged when TX and RX are swapped.
+
+    The wedge coefficient of a perfectly conducting wedge is reciprocal.
+    The source-dependent ``R_n`` override removed with the fix of issue #84
+    broke this symmetry, by up to a factor 5.6 in amplitude.
+    """
+    s_prime, s = 3.0, 4.0
+    a_forward = _wedge_path_a("V", 2, _wedge_pos(phi_prime, s_prime),
+                              _wedge_pos(phi, s),
+                              (InteractionType.DIFFRACTION,))
+    a_reverse = _wedge_path_a("V", 2, _wedge_pos(phi, s),
+                              _wedge_pos(phi_prime, s_prime),
+                              (InteractionType.DIFFRACTION,))
+    assert a_forward is not None
+    assert a_reverse is not None
+    assert np.isclose(abs(a_forward), abs(a_reverse), rtol=1e-3)
+
+
+@pytest.mark.parametrize("polarization", ["V", "H"])
+def test_wedge_diffraction_reflection_boundary_sign(polarization):
+    """Diffracted field cancels the reflected GO transition.
+
+    Across a reflection boundary, the jump of the diffracted field divided
+    by the specular path of the solver must tend to +1, which cancels the
+    transition of the reflected geometrical-optics field. Before the fix of
+    issue #85 the limit had the opposite sign, leaving an uncancelled
+    transition of twice the reflected GO field. At the 0.5 deg offset used
+    here the expected value is about +0.93-0.06j.
+    """
+    s_prime, s = 3.0, 4.0
+    eps = 0.5
+    phi_prime, phi_boundary = 60, 120
+    tx_pos = _wedge_pos(phi_prime, s_prime)
+    rx_with_specular = _wedge_pos(phi_boundary - eps, s)
+    rx_without_specular = _wedge_pos(phi_boundary + eps, s)
+
+    a_specular = _wedge_path_a(polarization, 1, tx_pos, rx_with_specular,
+                               (InteractionType.SPECULAR,), los=True,
+                               specular_reflection=True, diffraction=False)
+    a_diffracted_with = _wedge_path_a(polarization, 1, tx_pos,
+                                      rx_with_specular,
+                                      (InteractionType.DIFFRACTION,))
+    a_diffracted_without = _wedge_path_a(polarization, 1, tx_pos,
+                                         rx_without_specular,
+                                         (InteractionType.DIFFRACTION,))
+    assert a_specular is not None
+    assert a_diffracted_with is not None
+    assert a_diffracted_without is not None
+
+    jump = (a_diffracted_without - a_diffracted_with) / a_specular
+    assert jump.real > 0.5
+    assert np.isclose(jump, 0.933 - 0.061j, atol=0.05)
