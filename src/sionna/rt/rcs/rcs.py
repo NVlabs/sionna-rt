@@ -45,7 +45,7 @@ def register_rcs(name: str, rcs_callable: RCSCallable):
     incident field :math:`\mathbf{E}_i` scatters the field
 
     .. math::
-        \mathbf{E}_s = \frac{1}{r}\mathbf{J}\mathbf{E}_i
+        \mathbf{E}_s = \frac{e^{-jk_0r}}{\sqrt{4\pi}r}\mathbf{J}\mathbf{E}_i
 
     at a distance :math:`r` from the point, the :math:`1/r` and the spreading
     of the scattered power over the sphere being supplied by the propagation

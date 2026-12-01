@@ -188,8 +188,10 @@ class ConstantCPM:
             coordinate system of the scattering point
         :param seed: Ignored, as this matrix is deterministic
 
-        :return: Real part of the cross-polarization matrix
-        :return: Imaginary part of the cross-polarization matrix
+        :return: Real part of the cross-polarization matrix, in the implicit
+            basis of the local directions
+        :return: Imaginary part of the cross-polarization matrix, in the
+            implicit basis of the local directions
         """
         # The entries are constant, and are broadcast to the number of
         # samples as the caller expects one matrix per sample

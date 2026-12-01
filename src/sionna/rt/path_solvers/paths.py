@@ -529,7 +529,11 @@ class Paths:
 
         :return:
             Real and imaginary components of the baseband equivalent channel
-            coefficients :math:`a^{\text{b}}_{i}`
+            coefficients :math:`a^{\text{b}}_{i}`.
+            When ``out_type`` is set to ``"drjit"``, the real and imaginary
+            parts are returned as separate tensors
+            (``Tuple[mi.TensorXf, mi.TensorXf]``). For other values of
+            ``out_type``, a single complex-valued tensor is returned.
         :return type: Shape: [num_rx, num_rx_ant, num_tx,
             num_tx_ant, num_paths, num_time_steps],
             Type: ``Tuple[mi.TensorXf, mi.TensorXf]``
@@ -597,7 +601,8 @@ class Paths:
         a = cpx_mul(a, exp)
 
         # Add dummy time dimensions
-        a = [dr.reshape(mi.TensorXf, a_, list(a_.shape) + [1]) for a_ in a]
+        a = tuple(dr.reshape(mi.TensorXf, a_, list(a_.shape) + [1])
+                  for a_ in a)
 
         # Apply Doppler phase shifts
         if num_time_steps > 1:
@@ -685,7 +690,11 @@ class Paths:
             `TensorFlow <https://www.tensorflow.org>`_ ("tf"),
             and `PyTorch <https://pytorch.org>`_ ("torch").
 
-        :return: Channel tap coefficients
+        :return: Channel tap coefficients.
+            When ``out_type`` is set to ``"drjit"``, the real and imaginary
+            parts are returned as separate tensors
+            (``Tuple[mi.TensorXf, mi.TensorXf]``). For other values of
+            ``out_type``, a single complex-valued tensor is returned.
         :return type: Shape: [num_rx, num_rx_ant, num_tx, num_tx_ant,
             num_time_steps, l_max - l_min + 1],
             Type: ``Tuple[mi.TensorXf, mi.TensorXf]``
@@ -726,7 +735,7 @@ class Paths:
 
         # Compute taps by low-pass filtering
         g = sinc(l - tau*bandwidth)
-        h = [dr.sum(a_*g, axis=4) for a_ in a]
+        h = tuple(dr.sum(a_*g, axis=4) for a_ in a)
 
         # Normalize energy
         if normalize:
@@ -746,7 +755,7 @@ class Paths:
             c = dr.reshape(mi.TensorXf, c, [num_rx, 1, num_tx, 1, 1, 1])
 
             # Normalization
-            h = [dr.select(c==0, 0, h_*dr.rsqrt(c)) for h_ in h]
+            h = tuple(dr.select(c==0, 0, h_*dr.rsqrt(c)) for h_ in h)
 
         if out_type == "drjit":
             return h
@@ -804,8 +813,11 @@ class Paths:
             `TensorFlow <https://www.tensorflow.org>`_ ("tf"),
             and `PyTorch <https://pytorch.org>`_ ("torch").
 
-        :return: Real and imaginary components of the channel frequency
-            response :math:`\widehat{h}(f, t)`
+        :return: Channel frequency response :math:`\widehat{h}(f, t)`.
+            When ``out_type`` is set to ``"drjit"``, the real and imaginary
+            parts are returned as separate tensors
+            (``Tuple[mi.TensorXf, mi.TensorXf]``). For other values of
+            ``out_type``, a single complex-valued tensor is returned.
 
         :return type: Shape: [num_rx, num_rx_ant, num_tx, num_tx_ant,
             num_time_steps, num_frequencies],
@@ -861,7 +873,7 @@ class Paths:
             c = dr.mean(cpx_abs_square(h_f), axis=(1, 3, 4, 5))
             num_rx, num_tx = c.shape
             c = dr.reshape(mi.TensorXf, c, [num_rx, 1, num_tx, 1, 1, 1])
-            h_f = [dr.select(c == 0, 0, h * dr.rsqrt(c)) for h in h_f]
+            h_f = tuple(dr.select(c == 0, 0, h * dr.rsqrt(c)) for h in h_f)
 
         if out_type == "drjit":
             return h_f

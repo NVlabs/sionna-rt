@@ -32,7 +32,7 @@ class RadioMaterial(RadioMaterialBase):
     A radio material is defined by its relative permittivity
     :math:`\varepsilon_r` and conductivity :math:`\sigma` (see :eq:`eta`), its
     thickness :math:`d` (see :eq:`q_fresnel_slab`),
-    as well as optional parameters related to diffuse reflection (see `Scattering`_), such as the
+    as well as optional parameters related to diffuse reflection (see :ref:`em_primer_scattering`), such as the
     scattering coefficient :math:`S`, cross-polarization discrimination
     coefficient :math:`K_x`, and scattering pattern :math:`f_\text{s}(\hat{\mathbf{k}}_\text{i}, \hat{\mathbf{k}}_\text{s})`.
 
@@ -71,7 +71,7 @@ class RadioMaterial(RadioMaterialBase):
         default material thickness is used. Ignored if ``props`` is provided.
     :param relative_permittivity: Relative permittivity of the material. Must be larger or equal to 1. Ignored if ``frequency_update_callback`` or ``props`` is provided.
     :param conductivity: Conductivity of the material [S/m].  Must be non-negative. Ignored if ``frequency_update_callback`` or ``props`` is provided.
-    :param scattering_coefficient: Scattering coefficient :math:`S\in[0,1]` as defined in :eq:`scattering_coefficient`. Ignored if ``props`` is provided.
+    :param scattering_coefficient: Scattering coefficient :math:`S\in[0,1]` as defined in :eq:`R`. Ignored if ``props`` is provided.
     :param xpd_coefficient:  Cross-polarization discrimination coefficient :math:`K_x\in[0,1]` as defined in :eq:`xpd`. Only relevant if ``scattering_coefficient`` is not equal to zero. Ignored if ``props`` is provided.
     :param scattering_pattern: Name of a registered scattering pattern for
         diffuse reflections
@@ -226,7 +226,7 @@ class RadioMaterial(RadioMaterialBase):
     @property
     def scattering_coefficient(self):
         r"""Get/set the scattering coefficient :math:`S\in[0,1]`
-        :eq:`scattering_coefficient`
+        :eq:`R`
 
         :type: :py:class:`mi.Float`
         """

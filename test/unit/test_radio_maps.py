@@ -1376,3 +1376,35 @@ def test_show_association(color_map):
         scene.render_to_file(camera=to_world, filename=fname, radio_map=rm,
                              clip_at=0.5 * bbox.max.z)
         print(f"Saved rendering to: {fname}")
+
+
+@pytest.mark.parametrize("num_tx", [1, 2, 3])
+def test_tx_outside_map(num_tx):
+    """Cell indices of transmitters outside of the radio map must be signed
+    and must not depend on the number of transmitters. Such transmitters must
+    not distort the axes limits of the figures."""
+    scene = load_scene(rt.scene.floor_wall)
+    scene.tx_array = default_array()
+    # Alternate between the left and right side of the radio map
+    xs = [-5.8 if i % 2 == 0 else 5.8 for i in range(num_tx)]
+    for i, x in enumerate(xs):
+        scene.add(Transmitter(name=f"tx-{i}", position=[x, 0., 3.]))
+
+    rm = RadioMapSolver()(scene,
+                          center=mi.Point3f(0, 0, 0.5),
+                          orientation=mi.Point3f(0, 0, 0),
+                          size=mi.Point2f(5, 5),
+                          cell_size=mi.Point2f(0.5, 0.5),
+                          samples_per_tx=int(1e4))
+
+    ind = rm.tx_cell_indices
+    assert isinstance(ind, mi.Point2i)
+    expected_x = [-7 if x < 0 else 16 for x in xs]
+    assert np.array_equal(ind.numpy(), [expected_x, [5] * num_tx])
+
+    figs = [rm.show(tx=i) for i in range(num_tx)]
+    figs += [rm.show(), rm.show_association()]
+    for fig in figs:
+        ax = fig.axes[0]
+        assert np.allclose(ax.get_xlim(), (-0.5, 9.5))
+        assert np.allclose(ax.get_ylim(), (-0.5, 9.5))

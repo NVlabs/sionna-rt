@@ -20,7 +20,7 @@ from sionna.rt.rcs import (register_rcs, unregister_rcs, get_rcs,
                            ScatteringPoints, ScatteringModel, SensingTarget,
                            ConstantRCS, ConstantCPM,
                            ConstantRCSSensingTarget)
-from sionna.rt.utils import rotation_matrix
+from sionna.rt.utils import rotation_matrix, to_world_jones_rotator
 
 # Cross-section returned by `_rcs_unit` [m^2]
 _UNIT_RCS = 1.
@@ -626,14 +626,17 @@ def test_eval_cpm_dispatches_per_sample():
                                                   _EVAL_K_I, _EVAL_K_S, 1))
 
 
-def test_eval_jones_matrix_combines_rcs_and_cpm():
+# A tilted target changes the basis of the CPM, which the Jones matrix must
+# share
+@pytest.mark.parametrize("st_orientation", [(0., 0., 0.), (0.3, 0.8, -0.5)])
+def test_eval_jones_matrix_combines_rcs_and_cpm(st_orientation):
     per_point_rcs = [_rcs_unit, _rcs_aspect]
     per_point_cpm = [_cpm_real, _cpm_cplx]
     sp = ScatteringPoints(*_points(2), per_point_rcs, per_point_cpm)
 
     st_indices = dr.zeros(mi.UInt, 4)
-    args = (_EVAL_K_I, _EVAL_K_S, mi.Point3f(0, 0, 0), st_indices,
-            _EVAL_SPST_INDICES)
+    args = (dr.normalize(_EVAL_K_I), dr.normalize(_EVAL_K_S),
+            mi.Point3f(*st_orientation), st_indices, _EVAL_SPST_INDICES)
     real, imag = sp.eval_jones_matrix(*args)
 
     # One Jones matrix per sample
@@ -761,18 +764,111 @@ def test_eval_rotates_directions_to_local_frame():
     k_i_local = to_local@k_i
     k_s_local = to_local@k_s
 
-    # Both the RCS and the CPM report the directions they were evaluated on
+    # Both the RCS and the CPM report the directions they were evaluated on.
+    # The CPM is returned in the implicit basis of the directions in the GCS,
+    # i.e., after the change of basis from the local directions.
     assert dr.allclose(sp.eval_rcs(*args), _rcs_probe(k_i_local, k_s_local))
 
+    to_world = to_local.T
+    r_in_t = to_world_jones_rotator(to_world, k_i_local).T
+    r_out = to_world_jones_rotator(to_world, k_s_local)
     real, imag = sp.eval_cpm(*args)
-    assert dr.allclose(real, mi.Matrix2f(k_i_local.x, k_i_local.y,
-                                         k_i_local.z, 0))
-    assert dr.allclose(imag, mi.Matrix2f(k_s_local.x, k_s_local.y,
-                                         k_s_local.z, 0))
+    assert dr.allclose(real, r_out@mi.Matrix2f(k_i_local.x, k_i_local.y,
+                                               k_i_local.z, 0)@r_in_t)
+    assert dr.allclose(imag, r_out@mi.Matrix2f(k_s_local.x, k_s_local.y,
+                                               k_s_local.z, 0)@r_in_t)
 
     # The rotation is not the identity, i.e., the directions did change
     assert not dr.allclose(k_i_local, k_i)
     assert not dr.allclose(k_s_local, k_s)
+
+
+def _spherical_basis(k):
+    """Spherical unit vectors theta_hat and phi_hat of the unit vectors `k` of
+    shape [num_samples, 3], stacked into an array of shape
+    [num_samples, 2, 3]."""
+    theta = np.arctan2(np.hypot(k[:, 0], k[:, 1]), k[:, 2])
+    phi = np.arctan2(k[:, 1], k[:, 0])
+    theta_hat = np.stack([np.cos(theta)*np.cos(phi),
+                          np.cos(theta)*np.sin(phi),
+                          -np.sin(theta)], axis=-1)
+    phi_hat = np.stack([-np.sin(phi), np.cos(phi), np.zeros_like(phi)],
+                       axis=-1)
+    return np.stack([theta_hat, phi_hat], axis=1)
+
+
+# Directions of the basis tests, none of which is close to the z-axis in the
+# GCS or in the local frames of the tested orientations
+_BASIS_K_I = dr.normalize(mi.Vector3f([1, -2, 0.3, 0.5], [2, 1, -1, 0.2],
+                                      [0.5, -0.7, 0.4, -0.9]))
+_BASIS_K_S = dr.normalize(mi.Vector3f([-0.4, 1, 2, -1], [1, 0.6, -0.5, -1.5],
+                                      [0.8, 0.3, 1.2, 0.1]))
+
+
+def test_eval_cpm_rotates_with_the_scattering_point():
+    # A CPM is the linear map from the transverse plane of k_i to the one of
+    # k_s, written in the spherical bases of the local directions. As a 3D
+    # dyadic, it must turn along with the scattering point, which is checked
+    # with closed-form spherical bases rather than with the Jones rotators.
+    lcs_orientations = mi.Point3f([0.4, -1.1], [0.9, -0.3], [-0.6, 1.3])
+    st_orientations = mi.Point3f([0.2, -0.8], [-0.5, 0.7], [1.0, 0.1])
+    sp = ScatteringPoints(_points(2)[0], lcs_orientations, _rcs_unit,
+                          _cpm_cplx)
+
+    st_indices = mi.UInt([0, 1, 1, 0])
+    spst_indices = mi.UInt([1, 0, 1, 0])
+    real, imag = sp.eval_cpm(_BASIS_K_I, _BASIS_K_S, st_orientations,
+                             st_indices, spst_indices)
+    w_gcs = np.moveaxis(real.numpy() + 1j*imag.numpy(), -1, 0)
+
+    st_ort = dr.gather(mi.Point3f, st_orientations, st_indices)
+    spst_ort = dr.gather(mi.Point3f, lcs_orientations, spst_indices)
+    to_world = rotation_matrix(st_ort)@rotation_matrix(spst_ort)
+    k_i_local = to_world.T@_BASIS_K_I
+    k_s_local = to_world.T@_BASIS_K_S
+    w_real, w_imag = _cpm_cplx(k_i_local, k_s_local)
+    w_local = np.moveaxis(w_real.numpy() + 1j*w_imag.numpy(), -1, 0)
+
+    # Dyadic of the CPM in the local frames, rotated to the GCS
+    q = np.moveaxis(to_world.numpy(), -1, 0)
+    e_i_local = _spherical_basis(k_i_local.numpy().T)
+    e_s_local = _spherical_basis(k_s_local.numpy().T)
+    dyadic_local = np.einsum("nab,nax,nby->nxy", w_local, e_s_local,
+                             e_i_local)
+    dyadic_gcs = q@dyadic_local@np.transpose(q, (0, 2, 1))
+
+    # Projected on the spherical bases of the directions in the GCS
+    e_i = _spherical_basis(_BASIS_K_I.numpy().T)
+    e_s = _spherical_basis(_BASIS_K_S.numpy().T)
+    expected = np.einsum("nax,nxy,nby->nab", e_s, dyadic_gcs, e_i)
+
+    assert np.allclose(w_gcs, expected, atol=1e-5)
+    # The change of basis is not the identity for these orientations
+    assert not np.allclose(w_gcs, w_local, atol=1e-2)
+
+
+def test_eval_cpm_is_unchanged_by_rotations_about_z():
+    # Rotations about the z-axis leave the spherical bases unchanged, so the
+    # CPM is returned as evaluated in the local frames. The scattering points
+    # of the TR 38.901 models are only rotated in azimuth.
+    lcs_orientations = mi.Point3f([0.7, -1.2], [0, 0], [0, 0])
+    st_orientations = mi.Point3f([2.1, 0.4], [0, 0], [0, 0])
+    sp = ScatteringPoints(_points(2)[0], lcs_orientations, _rcs_unit,
+                          _cpm_cplx)
+
+    st_indices = mi.UInt([0, 1, 1, 0])
+    spst_indices = mi.UInt([1, 0, 1, 0])
+    real, imag = sp.eval_cpm(_BASIS_K_I, _BASIS_K_S, st_orientations,
+                             st_indices, spst_indices)
+
+    st_ort = dr.gather(mi.Point3f, st_orientations, st_indices)
+    spst_ort = dr.gather(mi.Point3f, lcs_orientations, spst_indices)
+    to_local = (rotation_matrix(st_ort)@rotation_matrix(spst_ort)).T
+    expected_real, expected_imag = _cpm_cplx(to_local@_BASIS_K_I,
+                                             to_local@_BASIS_K_S)
+
+    assert dr.allclose(real, expected_real, atol=1e-5)
+    assert dr.allclose(imag, expected_imag, atol=1e-5)
 
 
 def test_eval_empty_catalog():
@@ -1178,10 +1274,10 @@ _TARGET_SIZE = 0.2
 
 def _add_sensing_target(scene, name, position, lcs_positions=None,
                         orientation=None, elevation=_TARGET_ELEVATION,
-                        size=_TARGET_SIZE, rcs=None):
+                        size=_TARGET_SIZE, rcs=None, cpm=None):
     """Adds to `scene` a cuboid sensing target whose scattering points all have
-    a cross-section of one square meter and do not depolarize, unless `rcs` is
-    specified.
+    a cross-section of one square meter and do not depolarize, unless `rcs` or
+    `cpm` is specified.
 
     The scattering points end up at `position + rotation(orientation) @
     lcs_positions`, while the cuboid itself is held `elevation` above them.
@@ -1194,7 +1290,8 @@ def _add_sensing_target(scene, name, position, lcs_positions=None,
     lift = mi.Point3f(0, 0, elevation)
 
     model = ScatteringModel(mi.Point3f(lcs_positions) - lift,
-                            rcs=rcs or _rcs_unit, cpm=ConstantCPM())
+                            rcs=rcs or _rcs_unit,
+                            cpm=ConstantCPM() if cpm is None else cpm)
     target = SensingTarget(name, scattering_model=model, length=size,
                            width=size, height=size)
 
@@ -1397,6 +1494,70 @@ def test_solver_scales_scattering_points_with_their_target():
                        atol=1e-5)
     expected_tau = 2.*np.sqrt(10.**2 + 2.**2)/speed_of_light
     assert np.allclose(paths.tau.numpy().squeeze(), expected_tau, rtol=1e-5)
+
+
+def _cpm_plate(k_i, k_s, seed=0):
+    """Co-polarized components in antiphase, as for a flat conductor seen
+    monostatically."""
+    zero = dr.zeros(mi.Float, dr.width(k_i))
+    return (mi.Matrix2f(zero + 1., zero, zero, zero - 1.),
+            dr.zeros(mi.Matrix2f, dr.width(k_i)))
+
+
+def _cpm_circular(k_i, k_s, seed=0):
+    """CPM of the `register_cpm` example, which turns each linearly polarized
+    component into a circularly polarized one."""
+    zero = dr.zeros(mi.Float, dr.width(k_i))
+    a = zero + 0.5**0.5
+    return mi.Matrix2f(a, zero, zero, a), mi.Matrix2f(zero, a, a, zero)
+
+
+# Orientation by which the scene is rigidly rotated. It tilts the z-axis, and
+# hence changes the spherical bases of the directions.
+_SCENE_ROTATION = (0.4, 0.4*np.pi, -0.3)
+
+
+@pytest.mark.parametrize("cpm", [ConstantCPM(), ConstantCPM(xpr_db=10.),
+                                 _cpm_plate, _cpm_circular],
+                         ids=["identity", "xpr", "plate", "circular"])
+@pytest.mark.parametrize("rx_position", [(30., 10., 5.), (-8., 25., 12.)],
+                         ids=["monostatic", "bistatic"])
+def test_solver_is_invariant_under_a_rigid_rotation_of_the_scene(cpm,
+                                                                 rx_position):
+    # Rotating the devices and the target together about the scattering point
+    # must leave the channel coefficients unchanged, which requires the CPM to
+    # turn along with the target. Cross-polarized arrays expose all four
+    # entries of the Jones matrix of the scattering point.
+    tx_position = (30., 10., 5.)
+
+    def coefficients(orientation):
+        orientation = mi.Point3f(*orientation)
+        rotation = rotation_matrix(orientation)
+        scene = load_scene()
+        scene.tx_array = PlanarArray(num_rows=1, num_cols=1,
+                                     polarization="VH", pattern="iso")
+        scene.rx_array = scene.tx_array
+        scene.add(Transmitter("tx",
+                              position=mi.Point3f(
+                                  rotation@mi.Vector3f(*tx_position)),
+                              orientation=orientation))
+        scene.add(Receiver("rx",
+                           position=mi.Point3f(
+                               rotation@mi.Vector3f(*rx_position)),
+                           orientation=orientation))
+        _add_sensing_target(scene, "st", mi.Point3f(0, 0, 0),
+                            orientation=orientation, cpm=cpm)
+
+        paths = RCSSolver()(scene, max_depth=1, samples_per_sp=10**4, seed=1)
+        a_real, a_imag = paths.a
+        return a_real.numpy().squeeze() + 1j*a_imag.numpy().squeeze()
+
+    a = coefficients((0., 0., 0.))
+    a_rotated = coefficients(_SCENE_ROTATION)
+
+    # One coefficient per pair of receive and transmit polarizations
+    assert a.shape == (2, 2)
+    assert np.allclose(a_rotated, a, rtol=0., atol=1e-4*np.abs(a).max())
 
 
 def test_solver_doppler_accounts_for_device_mobility():
