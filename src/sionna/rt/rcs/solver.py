@@ -77,6 +77,28 @@ class RCSSolver:
     points move with its :attr:`~sionna.rt.SceneObject.velocity`, so the
     Doppler shifts do not reflect the rotation of a target.
 
+    The Doppler shifts follow the sign convention of
+    :attr:`~sionna.rt.Paths.doppler`, i.e., they are the shifts of the
+    frequencies observed at the receivers with respect to the carrier
+    frequency, so that a path that lengthens over time induces a negative
+    shift. The scattering event on a sensing target moving with the velocity
+    :math:`\mathbf{v}` therefore contributes
+
+    .. math::
+
+        f_\Delta = \frac{1}{\lambda}\mathbf{v}^\mathsf{T}
+            \left(\hat{\mathbf{k}}_\text{s}-\hat{\mathbf{k}}_\text{i}\right)
+
+    where :math:`\hat{\mathbf{k}}_\text{i}` and
+    :math:`\hat{\mathbf{k}}_\text{s}` are the unit vectors pointing along the
+    directions of propagation of the incident and scattered waves, i.e., from
+    the transmitter to the scattering point and from the scattering point to
+    the receiver, respectively. For a bistatic setup, the same contribution
+    is :math:`f_\Delta = -(1/\lambda)\,\mathrm{d}L/\mathrm{d}t`, i.e., the
+    negative of the rate at which the bistatic path length :math:`L`
+    lengthens. The RCS documentation spells out the two equivalent forms of
+    this contribution and the orientation of their unit vectors.
+
     Example
     -------
     .. code-block:: python

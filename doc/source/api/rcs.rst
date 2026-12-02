@@ -81,6 +81,62 @@ scattering point to a scene, and how to compute the paths scattered by it:
     :special-members: __call__
 
 
+Doppler Shift of Sensing Paths
+------------------------------
+
+The Doppler shifts of the paths computed by the
+:class:`~sionna.rt.rcs.RCSSolver` follow the sign convention of
+:attr:`~sionna.rt.Paths.doppler`: they are the shifts of the frequencies
+observed at the receivers with respect to the carrier frequency, so that a
+path which lengthens over time induces a negative shift.
+The scattering event on a sensing target moving with the velocity
+:math:`\mathbf{v}` contributes
+
+.. math::
+
+    f_\Delta = \frac{1}{\lambda}\mathbf{v}^\mathsf{T}
+        \left(\hat{\mathbf{k}}_\text{s}-\hat{\mathbf{k}}_\text{i}\right)
+
+where :math:`\hat{\mathbf{k}}_\text{i}` and
+:math:`\hat{\mathbf{k}}_\text{s}` are the unit vectors pointing along the
+directions of propagation of the incident and scattered waves, i.e., from the
+transmitter to the scattering point and from the scattering point to the
+receiver, respectively.
+
+For a bistatic setup with a stationary transmitter and receiver, the same
+contribution can be written in terms of the rate of change
+:math:`\mathrm{d}L/\mathrm{d}t` of the bistatic path length
+:math:`L`. With the unit vectors
+:math:`\hat{\mathbf{u}}_{tx\rightarrow t}` and
+:math:`\hat{\mathbf{u}}_{rx\rightarrow t}` pointing from the transmitter and
+the receiver towards the target,
+
+.. math::
+
+    \frac{\mathrm{d}L}{\mathrm{d}t}
+        = \mathbf{v}^\mathsf{T}
+        \left(\hat{\mathbf{u}}_{tx\rightarrow t}
+        +\hat{\mathbf{u}}_{rx\rightarrow t}\right)
+
+and, under the sign convention above,
+
+.. math::
+
+    f_\Delta = -\frac{1}{\lambda}\frac{\mathrm{d}L}{\mathrm{d}t}
+        = \frac{f}{c}\mathbf{v}^\mathsf{T}
+        \left(\hat{\mathbf{u}}_{t\rightarrow tx}
+        +\hat{\mathbf{u}}_{t\rightarrow rx}\right)
+
+where :math:`\hat{\mathbf{u}}_{t\rightarrow tx}` and
+:math:`\hat{\mathbf{u}}_{t\rightarrow rx}` point from the target towards the
+transmitter and the receiver, respectively, i.e., in the directions opposite
+to :math:`\hat{\mathbf{u}}_{tx\rightarrow t}` and
+:math:`\hat{\mathbf{u}}_{rx\rightarrow t}`. Note that mixing the two
+orientations, e.g., pairing directions that point from the transmitter and
+the receiver towards the target with the second form above, yields the
+opposite sign.
+
+
 Sensing Targets
 ---------------
 
