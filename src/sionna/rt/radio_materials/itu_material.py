@@ -50,7 +50,7 @@ class ITURadioMaterial(RadioMaterial):
         Ignored if ``props`` is provided.
     :param thickness: Thickness of the material [m]. If :py:class:`None`, the
         default material thickness is used. Ignored if ``props`` is provided.
-    :param scattering_coefficient: Scattering coefficient :math:`S\in[0,1]` as defined in :eq:`scattering_coefficient`. Ignored if ``props`` is provided.
+    :param scattering_coefficient: Scattering coefficient :math:`S\in[0,1]` as defined in :eq:`R`. Ignored if ``props`` is provided.
     :param xpd_coefficient:  Cross-polarization discrimination coefficient :math:`K_x\in[0,1]` as defined in :eq:`xpd`. Only relevant if ``scattering_coefficient`` is not equal to zero. Ignored if ``props`` is provided.
     :param scattering_pattern: Name of a registered scattering pattern for
         diffuse reflections

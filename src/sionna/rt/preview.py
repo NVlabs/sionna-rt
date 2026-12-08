@@ -313,6 +313,9 @@ class Previewer(Viewer):
 
         tensor = radio_map.transmitter_radio_map(metric, tx)
         tensor = tensor.numpy()
+        # Ensure that dBm is correctly computed for RSS
+        if metric=="rss" and db_scale:
+            tensor *= 1000
 
         # Mask for discarding empty cells
         non_zero_mask = tensor > 0.
@@ -381,6 +384,9 @@ class Previewer(Viewer):
         # Radio map
         tensor = radio_map.transmitter_radio_map(metric, tx)
         tensor = tensor.numpy()
+        # Ensure that dBm is correctly computed for RSS
+        if metric=="rss" and db_scale:
+            tensor *= 1000
 
         # Mask for discarding empty cells
         non_zero_mask = tensor > 0.

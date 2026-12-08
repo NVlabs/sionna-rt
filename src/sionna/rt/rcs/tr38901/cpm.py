@@ -150,8 +150,10 @@ class TR38901CPM:
         :param seed: Seed of the draws of the XPR and of the phases, unused if
             neither ``random_xpr`` nor ``random_phases`` is set
 
-        :return: Real part of the cross-polarization matrix
-        :return: Imaginary part of the cross-polarization matrix
+        :return: Real part of the cross-polarization matrix, in the implicit
+            basis of the local directions
+        :return: Imaginary part of the cross-polarization matrix, in the
+            implicit basis of the local directions
         """
         num_samples = dr.width(k_i)
 
