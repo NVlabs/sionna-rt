@@ -794,6 +794,26 @@ def output_to_source_major_indices(
 def compute_thread_has_output(
     output_offset: mi.UInt32, num_samples: int, num_targets: int, max_depth: int
 ) -> mi.Mask:
+    # Coherent CPU traversal may break coplanar ties differently when
+    # replay removes individual rays. Mitsuba dispatches Embree packets
+    # of up to 16 rays on LLVM. Keep whole aligned groups so selected
+    # rays see the same neighbors. Offsets still gate individual writes.
+    if dr.backend_v(mi.Float) == dr.JitBackend.LLVM:
+        group_size = 16
+        num_groups = (num_samples + group_size - 1) // group_size
+        has_output = dr.zeros(mi.UInt32, num_groups)
+        lane = dr.arange(mi.UInt32, dr.width(output_offset))
+        thread = (lane // num_targets) % num_samples
+        dr.scatter_reduce(
+            dr.ReduceOp.Or,
+            has_output,
+            mi.UInt32(1),
+            thread // group_size,
+            active=output_offset < UINT32_MAX,
+        )
+        group = dr.arange(mi.UInt32, num_samples) // group_size
+        return dr.gather(mi.UInt32, has_output, group) > 0
+
     # Flat buffer order is (depth, thread, target) with target fastest;
     # reorder so each thread owns a contiguous block of max_depth * num_targets
     # lanes (depth, then target). Gather with these indices reads thread-major.
