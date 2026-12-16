@@ -10,6 +10,10 @@ class Registry:
     def __init__(self):
         self._registry = {}
 
+    def __contains__(self, name):
+        """Return whether the name is registered."""
+        return name in self._registry
+
     def register(self, obj=None, name=None):
         """Register an object with an optional name.
             Can be used as a decorator.

@@ -109,6 +109,25 @@ class RadioMaterialBase(mi.BSDF):
             raise ValueError("Color components must be in the range [0, 1]")
         self._color = (float(new_color[0]), float(new_color[1]), float(new_color[2]))
 
+    def clone(self, name: str | None = None) -> "RadioMaterialBase":
+        r"""
+        Returns a copy of this radio material
+
+        Loading a scene that uses a material registered with
+        :func:`~sionna.rt.register_radio_material` relies on this method, as
+        every scene gets its own copy of the registered material. The radio
+        materials of Sionna RT implement it. A custom radio material class
+        must implement it for its instances to be registered.
+
+        The copy is shallow: its parameters share their underlying arrays
+        with the ones of this material.
+
+        :param name: Name of the copy. Defaults to the name of this material.
+        """
+        raise NotImplementedError(
+            f"{type(self).__name__} does not implement `clone()`"
+        )
+
     @property
     def is_used(self) -> bool:
         r"""

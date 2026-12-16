@@ -5,7 +5,7 @@
 """ITU radio materials"""
 
 import mitsuba as mi
-from typing import Tuple
+from typing import Tuple, Mapping
 
 from sionna.rt.constants import DEFAULT_THICKNESS
 
@@ -133,14 +133,20 @@ class ITURadioMaterial(RadioMaterial):
         # 2. `color`, `reflectance` or `base_color` property specified in the
         #    props (scene dictionary or XML file).
         # 3. Default color from `ITU_MATERIAL_COLORS`.
+        # 4. `None`, which results in a random color being used.
         if color is None:
-            color = ITURadioMaterial.ITU_MATERIAL_COLORS[itu_type]
             if has_props:
                 for pname in ("color", "reflectance", "base_color"):
                     if pname in props:
                         color = tuple(props[pname])
                         del props[pname]
-                props["color"] = mi.ScalarColor3f(color)
+                        break
+            if color is None:
+                # Custom ITU materials can be registered without a color
+                color = ITURadioMaterial.ITU_MATERIAL_COLORS.get(itu_type)
+
+        if color is not None and has_props:
+            props["color"] = mi.ScalarColor3f(color)
 
         # Frequency update callback
         def cb(f: float):
@@ -170,6 +176,18 @@ class ITURadioMaterial(RadioMaterial):
         """
         return self._itu_type
 
+    def clone(self, name: str | None = None) -> "ITURadioMaterial":
+        rm = type(self)(
+            name=name or self.name,
+            itu_type=self.itu_type,
+            thickness=self.thickness,
+            scattering_coefficient=self.scattering_coefficient,
+            xpd_coefficient=self.xpd_coefficient,
+            color=self.color
+        )
+        rm.scattering_pattern = self.scattering_pattern
+        return rm
+
     def to_string(self) -> str:
         r"""
         Returns a string describing the object
@@ -185,3 +203,52 @@ class ITURadioMaterial(RadioMaterial):
 
 mi.register_bsdf("itu-radio-material",
                  lambda props: ITURadioMaterial(props=props))
+
+
+def register_itu_radio_material(
+    name: str,
+    parameters: Mapping[tuple[float, float], tuple[float, float, float, float]],
+    color: tuple[float, float, float] | None = None
+) -> None:
+    r"""
+    Registers a custom ITU radio material, or replaces the definition of an
+    existing one
+
+    Scene files can then refer to it as ``itu_<name>``.
+
+    :param name: Name of the ITU radio material to register.
+    :param parameters: A mapping of frequency ranges in GHz
+        ``(f_min, f_max)`` to tuples of ITU parameters ``(a, b, c, d)`` as
+        defined in recommendation ITU-R P.2040.
+    :param color: Optional RGB (red, green, blue) color tuple for
+        rendering/previewing, where each component is in :math:`[0, 1]`. If
+        set to :py:class:`None`, then a random color is used, unless ``name``
+        is an existing ITU material, which then keeps its color.
+    """
+    parameters = {tuple(r): tuple(p) for r, p in parameters.items()}
+    if not parameters or any(len(r) != 2 or not 0 <= r[0] <= r[1] or len(p) != 4
+                             for r, p in parameters.items()):
+        raise ValueError("`parameters` must map frequency ranges"
+                         " `(f_min, f_max)`, with `0 <= f_min <= f_max`, to"
+                         " ITU parameters `(a, b, c, d)`")
+    if color is not None and not (len(color) == 3
+                                  and all(0 <= c <= 1 for c in color)):
+        raise ValueError("`color` must have three components in [0, 1]")
+
+    ITU_MATERIALS_PROPERTIES[name] = parameters
+    if color is not None:
+        ITURadioMaterial.ITU_MATERIAL_COLORS[name] = color
+
+
+def deregister_itu_radio_material(name: str) -> None:
+    r"""
+    Removes an ITU radio material, e.g., one registered with
+    :func:`~sionna.rt.register_itu_radio_material`
+
+    Scenes that were already loaded are not affected. Names that are not
+    registered are ignored.
+
+    :param name: Name of the ITU radio material to deregister.
+    """
+    ITU_MATERIALS_PROPERTIES.pop(name, None)
+    ITURadioMaterial.ITU_MATERIAL_COLORS.pop(name, None)

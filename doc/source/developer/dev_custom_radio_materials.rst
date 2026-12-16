@@ -9,7 +9,7 @@ They implement all necessary components to simulate the interaction
 between radio waves and objects composed of specific materials.
 
 Modifying Parameters of Radio Materials
-******************************************
+***************************************
 
 To show how to modify the parameters of radio materials, we start by loading
 a scene that consists only of a single reflector.
@@ -96,7 +96,7 @@ We can see how the reflected path gain increases as the conductivity of the refl
 is set to higher values.
 
 Calibrating Material Parameters Through Gradient Descent
-************************************************************
+********************************************************
 
 We consider a simple example in which we aim to retrieve the conductivity of the
 a radio material through gradient descent.
@@ -234,7 +234,7 @@ obtained using the reference scene instantiated at the beginning of this guide.
         :width: 70 %
 
 Custom Radio Materials
-************************
+**********************
 
 Compared to what was done in the previous section, we will now implement a
 scattering model by defining a new class that inherits from the
@@ -247,7 +247,7 @@ Sionna RT. It is highly recommended to first read the
 radio wave propagation.
 
 Representation of Jones vector and Matrices
-=============================================
+===========================================
 
 As detailed in the `Primer on Electromagnetics <../em_primer.html>`_, a wave phasor
 is typically represented by a Jones vector :math:`\mathbf{E} \in \mathbb{C}^2`.
@@ -279,7 +279,7 @@ write equations.
 However, all implementations use the real-valued representation.
 
 Implicit Basis
-===============
+==============
 
 A wave phasor :math:`\mathbf{E}` is expressed by two arbitrary orthogonal
 polarization directions S and P:
@@ -313,7 +313,7 @@ Moreover, it is required that the result of applying this Jones matrix is a
 Jones vector that also describes the scattered wave using the implicit basis.
 
 The Local Interaction Basis
-=============================
+===========================
 
 Computing the Jones matrix and direction of propagation of the scattered wave
 resulting from an interaction is facilitated in Sionna RT by defining a local
@@ -332,13 +332,13 @@ in the local coordinate system, we therefore have
         :width: 100 %
 
 Mandatory Subclass Methods
-============================
+==========================
 
 Implementing a custom radio material requires defining a class that inherits from
 :class:`~sionna.rt.RadioMaterialBase` and implements the following methods:
 
 `sample()`
------------
+----------
 Samples an interaction type and the direction of propagation of the scattered wave
 (which typically depend on the sampled interaction type).
 This function must return, among others, the sample interaction type, direction
@@ -356,7 +356,7 @@ of incident rays interacting with the material resulting in independently sample
 scattered rays that model well the scattered field.
 
 `eval()`
----------
+--------
 Evaluates the Jones matrix for a given interaction type, direction of incidence,
 and direction of scattering. Compared to :meth:`~sionna.rt.RadioMaterialBase.sample`,
 this method does not sample the material.
@@ -367,17 +367,17 @@ Returns the probability that a given interaction type and direction of scatterin
 are sampled conditioned on a given direction of incidence.
 
 `traverse()`
--------------
+------------
 Traverses the attributes and objects of the material. This method is used to
 record the material parameters, and especially the differentiable parameters.
 
 `to_string()`
---------------
+-------------
 Returns a string describing the material. This is used to "print" the material
 in a humanly readable way.
 
 Implementation of a Simple Radio Material Model
-=================================================
+===============================================
 
 For simplicity, we will start by implementing a scattering model that only
 reflects incident radio waves specularly, and such that the energy of the reflected
@@ -555,6 +555,10 @@ as :class:`~sionna.rt.RadioMaterialBase` inherits from it.
             # The other parameters (`name`, `color`) are given to the
             # base class to complete the initialization of the material
             super().__init__(props)
+
+        # Give each scene its own copy of the registered material.
+        def clone(self, name=None):
+            return type(self)(name=name or self.name, g=self.g, color=self.color)
 
         def sample(
             self,
@@ -807,7 +811,7 @@ As expected, the gradient is positive as increasing the path gain requires
 increasing :math:`g`.
 
 A More Complex Material Model
-===============================
+=============================
 
 Let's now enhance the previous radio material model by incorporating support for
 refraction, which refers to radio waves passing through the material.
@@ -916,6 +920,10 @@ as :class:`~sionna.rt.RadioMaterialBase` inherits from it.
             # The other parameters (`name`, `color`) are given to the
             # base class to complete the initialization of the material
             super().__init__(props)
+
+        # Give each scene its own copy of the registered material.
+        def clone(self, name=None):
+            return type(self)(name=name or self.name, g=self.g, color=self.color)
 
         def sample(
             self,
@@ -1160,3 +1168,179 @@ reflected and a transmitted path.
     {'custom-mat-instance': EnhancedCustomRadioMaterial[g=[0.7]]}
 
 Tracing paths can be done as for the previous example.
+
+Registering Custom Radio Materials
+**********************************
+
+There are two ways of using custom radio materials in a scene:
+
+1. Create the material and assign it to the objects of a scene that is already
+   loaded, as shown above.
+2. Register the material, so that scene files can reference it by name. This
+   makes it possible to specify new materials directly when creating a scene,
+   e.g., in Blender, and to use them as soon as the scene is loaded with
+   :func:`~sionna.rt.load_scene`. Loading a scene that references an unknown
+   material raises an error, so the material must be registered **before**
+   calling :func:`~sionna.rt.load_scene`.
+
+Besides the :ref:`built-in radio materials <provided-materials>`, a scene file
+can then reference two kinds of registered materials:
+
+* Any custom radio material, registered with
+  :func:`~sionna.rt.register_radio_material`
+  (see :ref:`registering-any-custom-radio-material`).
+* ITU radio materials with new names or updated parameters, registered with
+  :func:`~sionna.rt.register_itu_radio_material`
+  (see :ref:`registering-custom-itu-radio-materials`).
+
+.. _registering-any-custom-radio-material:
+
+Any Custom Radio Material
+=========================
+
+Any :class:`~sionna.rt.RadioMaterialBase` instance, e.g., a
+:class:`~sionna.rt.RadioMaterial`, can be registered using
+:func:`~sionna.rt.register_radio_material`. For materials that follow the ITU
+model, see :ref:`registering-custom-itu-radio-materials` instead.
+
+.. code-block:: python
+
+    from sionna.rt import RadioMaterial, register_radio_material, load_scene
+
+    # Instantiate custom radio material
+    my_mat = RadioMaterial("my_custom_mat",
+                           relative_permittivity=5.0,
+                           conductivity=0.01)
+
+    # Register it so scenes can reference "my_custom_mat"
+    register_radio_material(my_mat)
+
+    # Load scene file referencing "my_custom_mat"
+    scene = load_scene("my_scene.xml")
+
+In the scene file (e.g., ``my_scene.xml``), the BSDF node can explicitly use
+``type="radio-material"`` (or a generic BSDF type, e.g., ``diffuse``), as long
+as its ID is the name of the registered material, optionally prefixed by
+``mat-``:
+
+.. code-block:: xml
+
+    <scene version="2.1.0">
+        <bsdf type="radio-material" id="my_custom_mat"/>
+        <shape type="ply" id="wall">
+            <string name="filename" value="wall.ply"/>
+            <ref name="bsdf" id="my_custom_mat"/>
+        </shape>
+    </scene>
+
+The name of a registered material must not start with ``itu_`` or ``itu-``, as
+these prefixes are reserved for ITU radio materials (use
+:func:`~sionna.rt.register_itu_radio_material` for those).
+
+Every scene that references a registered material gets its own copy of it,
+built with :meth:`~sionna.rt.RadioMaterialBase.clone`. The registered material
+is left untouched, so the same material can be used by several scenes, each
+with a different color (see :ref:`changing-material-color`). Within a single
+scene, however, a registered material is instantiated only once, and all the
+objects that reference it share its color.
+:class:`~sionna.rt.RadioMaterial`, :class:`~sionna.rt.ITURadioMaterial`, and
+:class:`~sionna.rt.AbsorberRadioMaterial` implement it, and so do their
+subclasses that keep the same constructor arguments. A fully custom class
+deriving from :class:`~sionna.rt.RadioMaterialBase` **must** implement it for its
+instances to be registered. Both ``CustomRadioMaterial`` and
+``EnhancedCustomRadioMaterial`` above use the same implementation:
+
+.. code-block:: python
+
+    def clone(self, name=None):
+        return type(self)(name=name or self.name, g=self.g, color=self.color)
+
+.. _registering-custom-itu-radio-materials:
+
+ITU Radio Materials
+===================
+
+To define a new ITU material or update parameters of existing ITU materials, use
+:func:`~sionna.rt.register_itu_radio_material`. If your material does not
+follow the ITU model, see :ref:`registering-any-custom-radio-material` instead.
+
+.. code-block:: python
+
+    from sionna.rt import register_itu_radio_material, load_scene
+
+    # Register a custom ITU material with frequency parameters (a, b, c, d)
+    # and color
+    register_itu_radio_material(
+        "custom_wood",
+        {(0.1, 100.0): (2.5, 0.0, 0.005, 1.0)},
+        (0.4, 0.2, 0.1)
+    )
+
+    # Load scene referencing "itu_custom_wood"
+    scene = load_scene("my_itu_scene.xml")
+
+In the XML scene file, a BSDF whose ID starts with ``itu_`` or ``mat-itu_`` is
+automatically converted to an ITU radio material, and the ITU material name is
+the rest of the ID:
+
+.. code-block:: xml
+
+    <scene version="2.1.0">
+        <bsdf type="diffuse" id="itu_custom_wood"/>
+        <shape type="ply" id="wall">
+            <string name="filename" value="wall.ply"/>
+            <ref name="bsdf" id="itu_custom_wood"/>
+        </shape>
+    </scene>
+
+The ``itu-radio-material`` BSDF type can also be used explicitly, as in
+``<bsdf type="itu-radio-material" id="itu_custom_wood"/>``. The ITU material
+name can be given by a ``type`` string property
+(``<string name="type" value="custom_wood"/>``) only if it differs from the one
+deduced from the ID.
+
+.. _changing-material-color:
+
+Changing the Color of Materials in Scene Files
+==============================================
+
+The color is the only property of a registered radio material that a scene file
+can change. You can set the material's color directly in Blender before
+exporting the scene.
+
+If the BSDF node defines a color (``color``, ``reflectance``, or
+``base_color``), it replaces the color of the registered material, and all the
+other properties of the node are ignored:
+
+.. code-block:: xml
+
+    <scene version="2.1.0">
+        <bsdf type="diffuse" id="mat-my_custom_mat">
+            <rgb name="reflectance" value="0.8, 0.2, 0.2"/>
+        </bsdf>
+        <shape type="ply" id="wall">
+            <string name="filename" value="wall.ply"/>
+            <ref name="bsdf" id="mat-my_custom_mat"/>
+        </shape>
+    </scene>
+
+Within a single scene, a registered material exists only once, so
+referencing it through two BSDF nodes with different colors is not possible
+(loading fails because the material name is already used). The same holds for
+ITU radio materials referenced through the ``itu_`` or ``mat-itu_`` prefix.
+
+Deregistering Radio Materials
+=============================
+
+Registered materials can be removed with
+:func:`~sionna.rt.deregister_radio_material` and
+:func:`~sionna.rt.deregister_itu_radio_material`. Scenes that were already
+loaded are not affected:
+
+.. code-block:: python
+
+    from sionna.rt import deregister_radio_material, \
+                          deregister_itu_radio_material
+
+    deregister_radio_material("my_custom_mat")
+    deregister_itu_radio_material("custom_wood")

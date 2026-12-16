@@ -17,8 +17,20 @@ import mitsuba as mi
 import sionna
 from .constants import DEFAULT_THICKNESS
 from .radio_materials.itu import ITU_MATERIALS_PROPERTIES
+from .radio_materials.radio_material import radio_material_registry
 from .scene_object import SceneObject
 from .utils.meshes import remove_mesh_duplicate_vertices
+
+
+def _find_color(bsdf: ET.Element) -> str | None:
+    # Returns the user-defined color of a BSDF element, if any.
+    # It seems that ElementTree doesn't support OR conditions in XPath,
+    # so we just do individual queries.
+    for pname in ("color", "reflectance", "base_color"):
+        color_prop = bsdf.find(f".//rgb[@name='{pname}']")
+        if color_prop is not None:
+            return color_prop.get("value")
+    return None
 
 
 def process_xml(xml_string: str,
@@ -54,6 +66,10 @@ def process_xml(xml_string: str,
     # If a BSDF node in the XML scene has a special name starting with
     # `mat-itu_` or `itu_`, we automatically convert that BSDF to an
     # `itu-radio-material` plugin.
+    # If its name is the one of a material registered with
+    # `register_radio_material()`, it is replaced by a copy of that material.
+    # In both cases, the color is the only property of the visual BSDF that
+    # is preserved.
     # All other nodes are left untouched, assuming that they already are
     # radio materials.
     #
@@ -85,14 +101,10 @@ def process_xml(xml_string: str,
             if thickness_prop is not None:
                 thickness = float(thickness_prop.get("value", thickness))
 
-            # Preserve user-defined color, if any.
-            # It seems that ElementTree doesn't support OR conditions in XPath,
-            # so we just do individual queries.
-            for pname in ("color", "reflectance", "base_color"):
-                color_prop = bsdf.find(f".//rgb[@name='{pname}']")
-                if color_prop is not None:
-                    props["color"] = ("rgb", color_prop.get("value"))
-                    break
+            # Preserve user-defined color, if any
+            color = _find_color(bsdf)
+            if color is not None:
+                props["color"] = ("rgb", color)
 
             # Read user-defined material type, if any
             itu_type = name[4:]
@@ -112,6 +124,17 @@ def process_xml(xml_string: str,
                 bsdf.attrib["id"] = mat_id
             for k, (t, v) in props.items():
                 bsdf.append(ET.Element(t, {"name": k, "value": str(v)}))
+        elif name in radio_material_registry:
+            # Preserve user-defined color, if any
+            color = _find_color(bsdf)
+
+            bsdf.clear()
+            bsdf.attrib.update(type="registered-radio-material", id=mat_id)
+            bsdf.append(ET.Element("string", {"name": "registered_name",
+                                              "value": name}))
+            if color is not None:
+                bsdf.append(ET.Element("rgb", {"name": "color",
+                                               "value": color}))
         elif (bsdf_type != "itu-radio-material") \
              and (name in ITU_MATERIALS_PROPERTIES):
             raise ValueError(
