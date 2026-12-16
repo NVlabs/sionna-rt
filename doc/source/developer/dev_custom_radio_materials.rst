@@ -556,6 +556,10 @@ as :class:`~sionna.rt.RadioMaterialBase` inherits from it.
             # base class to complete the initialization of the material
             super().__init__(props)
 
+        # Give each scene its own copy of the registered material.
+        def clone(self, name=None):
+            return type(self)(name=name or self.name, g=self.g, color=self.color)
+
         def sample(
             self,
             ctx : mi.BSDFContext,
@@ -917,6 +921,10 @@ as :class:`~sionna.rt.RadioMaterialBase` inherits from it.
             # base class to complete the initialization of the material
             super().__init__(props)
 
+        # Give each scene its own copy of the registered material.
+        def clone(self, name=None):
+            return type(self)(name=name or self.name, g=self.g, color=self.color)
+
         def sample(
             self,
             ctx : mi.BSDFContext,
@@ -1238,16 +1246,14 @@ objects that reference it share its color.
 :class:`~sionna.rt.RadioMaterial`, :class:`~sionna.rt.ITURadioMaterial`, and
 :class:`~sionna.rt.AbsorberRadioMaterial` implement it, and so do their
 subclasses that keep the same constructor arguments. A fully custom class
-deriving from :class:`~sionna.rt.RadioMaterialBase` must implement it for its
-instances to be registered. For example, for the
-``EnhancedCustomRadioMaterial`` class defined above:
+deriving from :class:`~sionna.rt.RadioMaterialBase` **must** implement it for its
+instances to be registered. Both ``CustomRadioMaterial`` and
+``EnhancedCustomRadioMaterial`` above use the same implementation:
 
 .. code-block:: python
 
     def clone(self, name=None):
-        return EnhancedCustomRadioMaterial(name or self.name,
-                                           g=self.g,
-                                           color=self.color)
+        return type(self)(name=name or self.name, g=self.g, color=self.color)
 
 .. _registering-custom-itu-radio-materials:
 
@@ -1299,7 +1305,10 @@ Changing the Color of Materials in Scene Files
 ==============================================
 
 The color is the only property of a registered radio material that a scene file
-can change. If the BSDF node defines a color (``color``, ``reflectance``, or
+can change. You can set the material's color directly in Blender before
+exporting the scene.
+
+If the BSDF node defines a color (``color``, ``reflectance``, or
 ``base_color``), it replaces the color of the registered material, and all the
 other properties of the node are ignored:
 
@@ -1315,9 +1324,7 @@ other properties of the node are ignored:
         </shape>
     </scene>
 
-As every scene gets its own copy of the registered material, which is left
-untouched, two scenes can use the same registered material with different
-colors. Within a single scene, a registered material exists only once, so
+Within a single scene, a registered material exists only once, so
 referencing it through two BSDF nodes with different colors is not possible
 (loading fails because the material name is already used). The same holds for
 ITU radio materials referenced through the ``itu_`` or ``mat-itu_`` prefix.

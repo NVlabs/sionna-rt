@@ -911,6 +911,7 @@ def test10_register_radio_material():
                                scattering_pattern="directive", alpha_r=7,
                                color=(0.1, 0.2, 0.3))
     register_radio_material(registered)
+    assert "my_rm" in radio_material_registry
     assert radio_material_registry.get("my_rm") is registered
 
     # The BSDF is replaced by a copy of the registered material, whatever its
@@ -976,7 +977,7 @@ def test12_deregister_radio_material():
     scene = scene_with_material("my_rm")
 
     deregister_radio_material("my_rm")
-    assert "my_rm" not in radio_material_registry.list()
+    assert "my_rm" not in radio_material_registry
     with pytest.raises(ValueError, match="which is not a radio material"):
         scene_with_material("my_rm")
 
@@ -1035,4 +1036,4 @@ def test13_register_radio_material_classes():
     deregister_radio_material("my_rm")
     with pytest.raises(TypeError, match="does not implement `clone\\(\\)`"):
         register_radio_material(NotClonableRadioMaterial("my_rm"))
-    assert "my_rm" not in radio_material_registry.list()
+    assert "my_rm" not in radio_material_registry

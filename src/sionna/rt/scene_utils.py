@@ -75,7 +75,6 @@ def process_xml(xml_string: str,
     #
     # We don't need to process BSDFs nested in other BSDFs, e.g. a `diffuse`
     # inside of a `twosided`. We just process the outermost BSDF element.
-    registered = radio_material_registry.list()
     for bsdf in root.findall("./bsdf") + root.findall(".//shape/bsdf"):
         bsdf_type = bsdf.attrib.get("type")
         mat_id = bsdf.attrib.get("id")
@@ -125,7 +124,7 @@ def process_xml(xml_string: str,
                 bsdf.attrib["id"] = mat_id
             for k, (t, v) in props.items():
                 bsdf.append(ET.Element(t, {"name": k, "value": str(v)}))
-        elif name in registered:
+        elif name in radio_material_registry:
             # Preserve user-defined color, if any
             color = _find_color(bsdf)
 
