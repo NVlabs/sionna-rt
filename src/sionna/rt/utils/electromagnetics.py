@@ -341,12 +341,83 @@ def f_utd(x: mi.Float) -> mi.Complex2f:
     .. figure:: ../figures/f_utd.png
 
     """
-    f = mi.Complex2f(1,1)
-    f -= mi.Complex2f(0,2)*dr.conj(fresnel(x))
-    f *= dr.sqrt(dr.pi*x/2)
-    f *= dr.exp(mi.Complex2f(0,x))
+    # Evaluate F directly. Forming it from the Fresnel integral subtracts
+    # nearly equal O(1) terms in the derivative at large x.
+    #
+    # With r = sqrt(x), q = 4/x, fit degree-13 polynomials on [-.5, .5]
+    # in r-.5, r-1.5 and q-.5, respectively. The first fit factors out
+    # the square-root singularity. The last factors out the known decay
+    # of both components, including the O(x^-3) real derivative.
+    # Coefficient pairs are in descending order, real part first.
+    low = (  # F/r for x < 1
+        (+1.5300368399e-04, -6.9820988758e-06),
+        (-3.1104937173e-04, +2.9290617622e-04),
+        (-8.2871307049e-06, -1.1374901960e-03),
+        (+1.9372192492e-03, +2.2178111645e-03),
+        (-7.1894051528e-03, -1.0636173828e-03),
+        (+1.4633537393e-02, -9.0920031236e-03),
+        (-1.2108176543e-02, +3.6898218303e-02),
+        (-3.0307090992e-02, -7.6991761367e-02),
+        (+1.4429767930e-01, +8.0874521709e-02),
+        (-3.0312457097e-01, +5.0484570853e-02),
+        (+3.5374857764e-01, -3.8598648522e-01),
+        (-7.5905134736e-02, +7.9924236900e-01),
+        (-5.4102716032e-01, -9.3024405093e-01),
+        (+1.0697559491e+00, +5.4102716032e-01),
+    )
+    mid = (  # F for 1 <= x < 4
+        (+7.0257079384e-06, -5.6353810157e-06),
+        (-8.4422909839e-06, +2.6349771095e-05),
+        (-2.7845679090e-05, -7.4372649033e-05),
+        (+1.8220638908e-04, +1.3500291700e-04),
+        (-6.1850984984e-04, -4.6103840848e-05),
+        (+1.4427875933e-03, -7.5383946762e-04),
+        (-2.1084148541e-03, +3.4793304361e-03),
+        (+1.2881786901e-04, -9.6168877843e-03),
+        (+1.0272390498e-02, +1.8689802989e-02),
+        (-3.6882705135e-02, -2.3684266556e-02),
+        (+8.1638851345e-02, +7.8763392083e-03),
+        (-1.2737010766e-01, +4.6463175298e-02),
+        (+1.3524644688e-01, -1.2810202665e-01),
+        (+9.2179675249e-01, +1.5976157382e-01),
+    )
+    high = (  # (Re(F)-1)/q^2 and Im(F)/q for x >= 4
+        (-1.3355233349e-02, +7.9156658874e-04),
+        (+2.0621005087e-02, -6.7417581294e-03),
+        (-7.9279800189e-03, +8.3778707734e-03),
+        (-4.9375343899e-03, -2.0979376673e-03),
+        (+8.8379405370e-03, -3.2908030135e-03),
+        (-8.9975572913e-03, +5.2919752696e-03),
+        (+7.1453326142e-03, -5.6905926462e-03),
+        (-2.7067517995e-03, +4.1066694917e-03),
+        (-3.3934410782e-03, +1.7827928301e-04),
+        (+8.9357065087e-03, -6.5801998201e-03),
+        (-1.0605042151e-02, +1.2351855725e-02),
+        (+3.9196855078e-03, -9.7732815000e-03),
+        (+1.5391464241e-02, -2.0717039419e-02),
+        (-4.2004535582e-02, +1.1891777463e-01),
+    )
 
-    return f
+    # Keep unselected lanes bounded as dr.select evaluates both branches.
+    near = x < 1.0
+    small = x < 4.0
+    r = dr.sqrt(dr.select(small, x, 1.0))
+    q = 4.0 * dr.rcp(dr.select(small, 4.0, x))
+    t = dr.select(small, r - dr.select(near, 0.5, 1.5), q - 0.5)
+
+    def select(a, b, c):
+        return dr.select(small, dr.select(near, a, b), c)
+
+    # One Horner pass for all three intervals.
+    re = select(low[0][0], mid[0][0], high[0][0])
+    im = select(low[0][1], mid[0][1], high[0][1])
+    for a, b, c in zip(low[1:], mid[1:], high[1:]):
+        re = dr.fma(re, t, select(a[0], b[0], c[0]))
+        im = dr.fma(im, t, select(a[1], b[1], c[1]))
+
+    s = dr.select(near, r, 1.0)
+    return mi.Complex2f(dr.select(small, s * re, dr.fma(q * q, re, 1.0)),
+                        dr.select(small, s, q) * im)
 
 def cot_times_f_utd(
         psi: mi.Float,
