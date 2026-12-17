@@ -440,6 +440,64 @@ def test_mesh_radio_map_path_gain_invariant_to_normal_flip():
     assert np.allclose(g_pos, g_neg, rtol=1e-6, atol=0.0)
 
 
+@pytest.mark.parametrize("flip", [False, True])
+def test_mesh_radio_map_grazing_crossing_translation(flip):
+    """A passive mesh crossing must not shadow the next measurement patch."""
+    solver = RadioMapSolver()
+
+    def gains(x, with_first_patch):
+        scene = load_scene()
+        scene.tx_array = default_array()
+        scene.add(Transmitter(name="tx", position=[x, 0., 0.25]))
+
+        # The two rectangles subtend the same solid angle at the TX. Every
+        # ray hitting the far rectangle crosses the near one halfway there.
+        vertices = [[x+8, -4, 0], [x+12, -4, 0], [x+8, 4, 0], [x+12, 4, 0]]
+        faces = [0, 1, 2, 1, 3, 2]
+        if with_first_patch:
+            vertices += [[x+4, -2, 0.125], [x+6, -2, 0.125],
+                         [x+4, 2, 0.125], [x+6, 2, 0.125]]
+            faces += [4, 6, 5, 5, 6, 7] if flip else [4, 5, 6, 5, 7, 6]
+        mesh = mi.Mesh("patches", len(vertices), len(faces)//3)
+        params = mi.traverse(mesh)
+        params["vertex_positions"] = np.asarray(vertices, np.float32).ravel()
+        params["faces"] = faces
+        params.update()
+        rm = solver(scene, measurement_surface=mesh, max_depth=0,
+                    samples_per_tx=500_000)
+        return rm.path_gain.numpy()[0]
+
+    reference = gains(0., False)
+    assert np.all(reference > 0.)
+    for x in (0., 2500.):
+        gain = gains(x, True)
+        np.testing.assert_allclose(gain[:2], reference, rtol=0.02, atol=0.)
+        # The first patch has a quarter of the area; no double counting.
+        np.testing.assert_allclose(gain[2:], 4*reference, rtol=0.02, atol=0.)
+
+
+@pytest.mark.parametrize("tilt", [0., 0.875])
+def test_mesh_radio_map_no_rehit_on_large_triangle(tilt):
+    """Near the origin, the hit point can be much smaller than the vertices."""
+    mesh = mi.Mesh("tilted", 3, 1)
+    params = mi.traverse(mesh)
+    params["vertex_positions"] = [-1000., -1000., -1000.*tilt,
+                                   1000., -1000., 1000.*tilt, 0., 1000., 0.]
+    params["faces"] = [0, 1, 2]
+    params.update()
+    scene = mi.load_dict({"type": "scene", "sheet": mesh})
+    x = dr.linspace(mi.Float, -1., 1., 256)
+    target = mi.Point3f(x, 0., tilt*x)
+    for slope in (tilt-0.001, tilt+0.001):
+        d = dr.normalize(mi.Vector3f(1., 0., slope))
+        si = scene.ray_intersect(mi.Ray3f(target - 4*d, d))
+        assert dr.all(si.is_valid())
+        # Check a single continuation instead of risking an unbounded loop.
+        # pylint: disable-next=protected-access
+        ray = RadioMapSolver._continue_mesh_ray(mesh, si, d, si.is_valid())
+        assert not dr.any(scene.ray_test(ray))
+
+
 def test_stop_threshold_passes_through_measurement_surface():
     """A negligible stop_threshold must not kill rays at measurement crossings.
 
