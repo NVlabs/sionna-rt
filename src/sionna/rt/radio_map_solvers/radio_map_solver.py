@@ -783,7 +783,11 @@ class RadioMapSolver:
 
             # Spawn rays for next iteration
             ray_scene_int = si_scene.spawn_ray(d=s.wo)
-            ray_mp_int = si_mp.spawn_ray(d=ray.d)
+            if dr.hint(isinstance(radio_map, MeshRadioMap), mode="scalar"):
+                ray_mp_int = self._continue_mesh_ray(
+                    radio_map.measurement_surface, si_mp, ray.d, mp_int)
+            else:
+                ray_mp_int = si_mp.spawn_ray(d=ray.d)
             ray = dr.select(scene_int, ray_scene_int, ray_mp_int)
             depth = dr.select(scene_int, depth + 1, depth)
             active &= (depth <= max_depth)
@@ -822,6 +826,27 @@ class RadioMapSolver:
                 active &= mp_int | (gain_pl > stop_threshold)
 
         return wedges
+
+    @staticmethod
+    def _continue_mesh_ray(mesh: mi.Mesh, si: mi.SurfaceInteraction3f,
+                           d: mi.Vector3f, active: mi.Bool) -> mi.Ray3f:
+        """Continue a ray across a passive measurement triangle."""
+        # Mitsuba's spawn_ray offsets along the normal by an amount based
+        # on the largest world coordinate. At grazing incidence a tangential
+        # translation can then move the next hit by many cells. Project the
+        # component-wise coordinate scale onto the geometric normal instead.
+        # Include triangle extent for intersection and interpolation error
+        # even when a large triangle crosses the origin. The factor of eight
+        # allows a few rounding steps, not a fixed distance in scene units.
+        idx = mesh.face_indices(si.prim_index, active=active)
+        v0 = mesh.vertex_position(idx.x)
+        e1 = mesh.vertex_position(idx.y) - v0
+        e2 = mesh.vertex_position(idx.z) - v0
+        extent = dr.max(dr.maximum(dr.abs(e1), dr.abs(e2)), axis=0)
+        scale = 1. + extent + dr.dot(dr.abs(si.n), dr.abs(si.p))
+        offset = dr.mulsign(8. * dr.epsilon(mi.Float) * scale, dr.dot(si.n, d))
+        origin = dr.fma(dr.detach(offset), dr.detach(si.n), si.p)
+        return mi.Ray3f(origin, d, time=si.time, wavelengths=si.wavelengths)
 
     @dr.syntax
     def _evaluate_first_order_diffraction(
