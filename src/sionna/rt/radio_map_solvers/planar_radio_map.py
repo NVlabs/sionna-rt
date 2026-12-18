@@ -5,7 +5,7 @@
 """Planar radio map"""
 
 import warnings
-from typing import Tuple, List
+from typing import Iterable, Tuple, List
 
 import drjit as dr
 import matplotlib.pyplot as plt
@@ -190,18 +190,22 @@ class PlanarRadioMap(RadioMap):
     @property
     def tx_cell_indices(self):
         r"""Cell index position of each transmitter in the format
-        `(column, row)`
+        `(column, row)`. Transmitters located outside of the radio map have
+        indices that are negative or larger than or equal to
+        :attr:`cells_per_dim`.
 
-        :type: :py:class:`mi.Point2u`
+        :type: :py:class:`mi.Point2i`
         """
         return self._global_to_cell_ind(self._tx_positions)
 
     @property
     def rx_cell_indices(self):
         r"""Computes and returns the cell index positions corresponding to
-        receivers in the format `(column, row)`
+        receivers in the format `(column, row)`. Receivers located outside of
+        the radio map have indices that are negative or larger than or equal to
+        :attr:`cells_per_dim`.
 
-        :type: :py:class:`mi.Point2u`
+        :type: :py:class:`mi.Point2i`
         """
         return self._global_to_cell_ind(self._rx_positions)
 
@@ -412,24 +416,15 @@ class PlanarRadioMap(RadioMap):
 
         # Show transmitter, receiver
         if show_tx:
-            if tx is not None:
-                fig_cm.axes[0].scatter(tx_cell_indices.x[tx],
-                                    tx_cell_indices.y[tx],
-                                    marker='P',
-                                    color=DEFAULT_TRANSMITTER_COLOR)
-            else:
-                for tx_ in range(self.num_tx):
-                    fig_cm.axes[0].scatter(tx_cell_indices.x[tx_],
-                                        tx_cell_indices.y[tx_],
-                                        marker='P',
-                                        color=DEFAULT_TRANSMITTER_COLOR)
+            tx_ids = [tx] if tx is not None else range(self.num_tx)
+            self._scatter_cells(fig_cm.axes[0], tx_cell_indices.numpy(),
+                                tx_ids,
+                                marker='P', color=DEFAULT_TRANSMITTER_COLOR)
 
         if show_rx:
-            for rx in range(self.num_rx):
-                fig_cm.axes[0].scatter(rx_cell_indices.x[rx],
-                                    rx_cell_indices.y[rx],
-                                    marker='x',
-                                    color=DEFAULT_RECEIVER_COLOR)
+            self._scatter_cells(fig_cm.axes[0], rx_cell_indices.numpy(),
+                                range(self.num_rx),
+                                marker='x', color=DEFAULT_RECEIVER_COLOR)
 
         return fig_cm
 
@@ -511,18 +506,14 @@ class PlanarRadioMap(RadioMap):
 
         # Show transmitter, receiver
         if show_tx:
-            for tx in range(self.num_tx):
-                fig_tx.axes[0].scatter(tx_cell_indices.x[tx],
-                                       tx_cell_indices.y[tx],
-                                       marker='P',
-                                       color=DEFAULT_TRANSMITTER_COLOR)
+            self._scatter_cells(fig_tx.axes[0], tx_cell_indices.numpy(),
+                                range(self.num_tx),
+                                marker='P', color=DEFAULT_TRANSMITTER_COLOR)
 
         if show_rx:
-            for rx in range(self.num_rx):
-                fig_tx.axes[0].scatter(rx_cell_indices.x[rx],
-                                       rx_cell_indices.y[rx],
-                                       marker='x',
-                                       color=DEFAULT_RECEIVER_COLOR)
+            self._scatter_cells(fig_tx.axes[0], rx_cell_indices.numpy(),
+                                range(self.num_rx),
+                                marker='x', color=DEFAULT_RECEIVER_COLOR)
 
         return fig_tx
 
@@ -755,7 +746,25 @@ class PlanarRadioMap(RadioMap):
 
         return cell_ind
 
-    def _global_to_cell_ind(self, p_global: mi.Point3f) -> mi.Point2u:
+    def _scatter_cells(self, ax: plt.Axes, cell_indices: np.ndarray,
+                       ids: Iterable[int], marker: str, color: str):
+        """
+        Draws markers at the given cell indices, skipping the ones that lie
+        outside of the radio map
+
+        :param ax: Axes on which to draw the markers
+        :param cell_indices: Cell indices as ``[2, num_radio_devices]``
+        :param ids: Indices into ``cell_indices`` of the markers to draw
+        :param marker: Matplotlib marker style
+        :param color: Marker color
+        """
+        x, y = cell_indices[:, np.asarray(ids, dtype=np.int64)]
+        inside = ((x >= 0) & (x < self._cells_per_dim.x[0]) &
+                  (y >= 0) & (y < self._cells_per_dim.y[0]))
+        if np.any(inside):
+            ax.scatter(x[inside], y[inside], marker=marker, color=color)
+
+    def _global_to_cell_ind(self, p_global: mi.Point3f) -> mi.Point2i:
         """
         Computes the indices of the cells which includes the global
         :math:`(x,y,z)` coordinates
@@ -763,11 +772,13 @@ class PlanarRadioMap(RadioMap):
         :param p_global: Coordinates of the a point on the measurement plane
             in the global frame
 
-        :return: `(x, y)` indices of the cell which contains `p_global`
+        :return: `(x, y)` indices of the cell which contains `p_global`.
+            Points outside of the radio map yield indices that are negative
+            or larger than or equal to :attr:`cells_per_dim`.
         """
 
         if dr.width(p_global) == 0:
-            return mi.Point2u()
+            return mi.Point2i()
 
         to_world = rotation_matrix(self._orientation)
         to_local = to_world.T
@@ -779,7 +790,9 @@ class PlanarRadioMap(RadioMap):
 
         # Compute cell indices
         ind = p_local + 0.5 * self._size
-        ind = mi.Point2u(dr.floor(ind / self._cell_size))
+        # Casting a negative float to an unsigned integer is undefined and
+        # gives backend-dependent results (wrap-around vs. saturation to 0)
+        ind = mi.Point2i(dr.floor(ind / self._cell_size))
 
         return ind
 

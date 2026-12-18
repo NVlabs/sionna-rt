@@ -49,6 +49,9 @@ class AbsorberRadioMaterial(RadioMaterialBase):
 
         super().__init__(props)
 
+    def clone(self, name: str | None = None) -> "AbsorberRadioMaterial":
+        return type(self)(name=name or self.name, color=self.color)
+
     # pylint: disable=unused-argument
     def sample(
         self,

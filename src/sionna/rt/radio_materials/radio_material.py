@@ -19,8 +19,62 @@ from sionna.rt.constants import InteractionType, DEFAULT_THICKNESS,\
 from .radio_material_base import RadioMaterialBase
 from .scattering_pattern import scattering_pattern_registry, \
                                 ScatteringPattern
+from ..registry import Registry
 
 from scipy.constants import speed_of_light
+
+
+# Registry for custom radio materials
+radio_material_registry = Registry()
+
+
+def register_radio_material(rm: RadioMaterialBase) -> None:
+    r"""
+    Registers a radio material, such that scene files can refer to it by its
+    name
+
+    The registered material is never added to a scene itself: every scene
+    using it gets its own :meth:`~sionna.rt.RadioMaterialBase.clone` of it.
+    If a material with the same name is already registered, it is replaced.
+
+    :param rm: Radio material to register. Its name must not start with
+        ``"itu_"`` or ``"itu-"``, which are reserved for ITU radio materials.
+    """
+    if rm.name.startswith(("itu_", "itu-")):
+        raise ValueError(f"Cannot register radio material \"{rm.name}\": names"
+                         " starting with \"itu_\" or \"itu-\" are reserved"
+                         " for ITU radio materials. To define a custom ITU"
+                         " material, use `register_itu_radio_material()`"
+                         " instead")
+    if type(rm).clone is RadioMaterialBase.clone:
+        raise TypeError(f"Cannot register radio material \"{rm.name}\":"
+                        f" {type(rm).__name__} does not implement `clone()`")
+    radio_material_registry.register(rm, rm.name)
+
+
+def deregister_radio_material(name: str) -> None:
+    r"""
+    Removes a radio material registered with
+    :func:`~sionna.rt.register_radio_material`
+
+    Scenes that were already loaded are not affected. Names that are not
+    registered are ignored.
+
+    :param name: Name of the radio material to deregister.
+    """
+    radio_material_registry.unregister(name)
+
+
+def _load_registered_radio_material(props: mi.Properties) -> RadioMaterialBase:
+    # Instantiates the copy of a registered radio material used by a scene.
+    # The color is the only property that a scene file can override.
+    rm = radio_material_registry.get(props["registered_name"]).clone(props.id())
+    if "color" in props:
+        rm.color = tuple(props["color"])
+    return rm
+
+mi.register_bsdf("registered-radio-material", _load_registered_radio_material)
+
 
 class RadioMaterial(RadioMaterialBase):
     # pylint: disable=line-too-long
@@ -32,7 +86,7 @@ class RadioMaterial(RadioMaterialBase):
     A radio material is defined by its relative permittivity
     :math:`\varepsilon_r` and conductivity :math:`\sigma` (see :eq:`eta`), its
     thickness :math:`d` (see :eq:`q_fresnel_slab`),
-    as well as optional parameters related to diffuse reflection (see `Scattering`_), such as the
+    as well as optional parameters related to diffuse reflection (see :ref:`em_primer_scattering`), such as the
     scattering coefficient :math:`S`, cross-polarization discrimination
     coefficient :math:`K_x`, and scattering pattern :math:`f_\text{s}(\hat{\mathbf{k}}_\text{i}, \hat{\mathbf{k}}_\text{s})`.
 
@@ -71,7 +125,7 @@ class RadioMaterial(RadioMaterialBase):
         default material thickness is used. Ignored if ``props`` is provided.
     :param relative_permittivity: Relative permittivity of the material. Must be larger or equal to 1. Ignored if ``frequency_update_callback`` or ``props`` is provided.
     :param conductivity: Conductivity of the material [S/m].  Must be non-negative. Ignored if ``frequency_update_callback`` or ``props`` is provided.
-    :param scattering_coefficient: Scattering coefficient :math:`S\in[0,1]` as defined in :eq:`scattering_coefficient`. Ignored if ``props`` is provided.
+    :param scattering_coefficient: Scattering coefficient :math:`S\in[0,1]` as defined in :eq:`R`. Ignored if ``props`` is provided.
     :param xpd_coefficient:  Cross-polarization discrimination coefficient :math:`K_x\in[0,1]` as defined in :eq:`xpd`. Only relevant if ``scattering_coefficient`` is not equal to zero. Ignored if ``props`` is provided.
     :param scattering_pattern: Name of a registered scattering pattern for
         diffuse reflections
@@ -226,7 +280,7 @@ class RadioMaterial(RadioMaterialBase):
     @property
     def scattering_coefficient(self):
         r"""Get/set the scattering coefficient :math:`S\in[0,1]`
-        :eq:`scattering_coefficient`
+        :eq:`R`
 
         :type: :py:class:`mi.Float`
         """
@@ -267,6 +321,20 @@ class RadioMaterial(RadioMaterialBase):
         if not isinstance(sp, ScatteringPattern):
             raise ValueError("Not an instance of ScatteringPattern")
         self._scattering_pattern = sp
+
+    def clone(self, name: str | None = None) -> "RadioMaterial":
+        rm = type(self)(
+            name=name or self.name,
+            thickness=self.thickness,
+            relative_permittivity=self.relative_permittivity,
+            conductivity=self.conductivity,
+            scattering_coefficient=self.scattering_coefficient,
+            xpd_coefficient=self.xpd_coefficient,
+            frequency_update_callback=self.frequency_update_callback,
+            color=self.color
+        )
+        rm.scattering_pattern = self.scattering_pattern
+        return rm
 
     @property
     def frequency_update_callback(self):

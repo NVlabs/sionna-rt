@@ -6,7 +6,7 @@
 
 # pylint: disable=wrong-import-position
 
-__version__ = "2.2.0"
+__version__ = "2.2.1"
 
 import importlib
 
