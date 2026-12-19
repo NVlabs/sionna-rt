@@ -1014,7 +1014,7 @@ class Paths:
                                         num_tx, num_tx_patterns, tx_array_size,
                                         max_num_paths])
         # Scatter indices
-        f1 = max_num_paths
+        f1 = dr.opaque(mi.UInt, max_num_paths)
         f2 = tx_array_size*f1
         f3 = num_tx_patterns*f2
         f4 = num_tx*f3
@@ -1354,31 +1354,37 @@ class Paths:
                             tx_array_size, max_num_paths]
 
         # To build the indices that are used for scattering in the tensors, we
-        # reshape the path, device, and antenna indices to tensors to leverage
-        # the broadcasting feature of dr.jit
-        # [depth_dim_size]
-        depth_ind = dr.arange(mi.UInt, depth_dim_size)
-        # [1, depth_dim_size]
-        depth_ind = dr.reshape(mi.TensorXu, depth_ind, [1, depth_dim_size])
-        # [total_paths_count, 1]
-        path_ind = dr.reshape(mi.TensorXu, path_ind, [total_paths_count, 1])
-        tx_ant_ind = dr.reshape(mi.TensorXu, tx_ant_ind, [total_paths_count, 1])
-        tx_ind = dr.reshape(mi.TensorXu, tx_ind, [total_paths_count, 1])
-        rx_ant_ind = dr.reshape(mi.TensorXu, rx_ant_ind, [total_paths_count, 1])
-        rx_ind = dr.reshape(mi.TensorXu, rx_ind, [total_paths_count, 1])
+        # Build flattened scatter indices without 2D broadcasting.
+        flat_ind = dr.arange(
+            mi.UInt, total_paths_count * depth_dim_size
+        )
+
+        path_of_flat = flat_ind // depth_dim_size
+        depth_ind = flat_ind % depth_dim_size
+
         # Scatter indices
-        f1 = max_num_paths
+        f1 = dr.opaque(mi.UInt, max_num_paths)
         f2 = tx_array_size*f1
         f3 = num_tx_patterns*f2
         f4 = num_tx*f3
         f5 = rx_array_size*f4
         f6 = num_rx_patterns*f5
         f7 = num_rx*f6
-        # [total_paths_count, depth_dim_size]
-        scat_ind = path_ind + tx_ant_ind*f1 + tx_ind*f3 + rx_ant_ind*f4\
-                    + rx_ind*f6 + depth_ind*f7
-        # [total_paths_count*depth_dim_size]
-        scat_ind = scat_ind.array
+
+        # Compute one scatter index per path.
+        path_scat_ind = (
+            path_ind
+            + tx_ant_ind*f1
+            + tx_ind*f3
+            + rx_ant_ind*f4
+            + rx_ind*f6
+        )
+
+        # Expand the path indices into the flattened depth dimension.
+        scat_ind = (
+            dr.gather(mi.UInt, path_scat_ind, path_of_flat)
+            + depth_ind*f7
+        )
 
         # Allocate and fill the tensors
 
