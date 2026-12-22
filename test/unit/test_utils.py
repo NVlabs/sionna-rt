@@ -271,6 +271,31 @@ def test_complex_sqrt_near_real_axis(tensor):
     np.testing.assert_allclose(actual.imag, expected.imag, rtol=2e-6, atol=0.)
 
 
+def test_complex_sqrt_real_axis():
+    """Positive real inputs must have an exactly zero imaginary root."""
+    # Sample the lossless slab radicands from issue #79.
+    theta = np.deg2rad(np.linspace(0., 80., 1600, endpoint=False))
+    values = (6.27 - np.sin(theta)**2).astype(np.float32)
+    result = complex_sqrt(mi.Complex2f(mi.Float(values), 0.))
+    assert dr.all(dr.imag(result) == 0.)
+    np.testing.assert_allclose(dr.real(result).numpy(), np.sqrt(values),
+                               rtol=2e-6, atol=0.)
+
+
+@pytest.mark.parametrize("thickness", [0.012, 0.2])
+def test_lossless_slab_energy_conservation(thickness):
+    """A lossless slab must conserve reflected and transmitted power."""
+    # Regression for the Metal-specific energy gain reported in issue #79.
+    theta = np.deg2rad(np.linspace(0., 80., 1600, endpoint=False))
+    cos_theta = mi.Float(np.cos(theta).astype(np.float32))
+    r_te, r_tm, t_te, t_tm = itu_coefficients_single_layer_slab(
+        cos_theta, mi.Complex2f(6.27, 0.), mi.Float(thickness),
+        mi.Float(speed_of_light / 3.5e9))
+    for reflected, transmitted in [(r_te, t_te), (r_tm, t_tm)]:
+        energy = dr.squared_norm(reflected) + dr.squared_norm(transmitted)
+        np.testing.assert_allclose(energy.numpy(), 1., rtol=1e-5, atol=0.)
+
+
 @pytest.mark.parametrize("value", [1+0j, 1+1e-5j, -1+1e-5j, 1j, -1j])
 @pytest.mark.parametrize("imaginary_input", [False, True])
 def test_complex_sqrt_gradient_near_real_axis(value, imaginary_input):
