@@ -23,6 +23,8 @@ class Camera:
 
     In its local coordinate system, a camera looks toward the positive X-axis
     with the positive Z-axis being the upward direction.
+    The field of view is specified at render time through
+    :meth:`~sionna.rt.Scene.render` or :meth:`~sionna.rt.Scene.render_to_file`.
 
     :param position: Position :math:`(x,y,z)` [m] as three-dimensional vector
     :param orientation: Orientation :math:`(\alpha, \beta, \gamma)` specified
