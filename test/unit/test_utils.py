@@ -253,6 +253,38 @@ def test_complex_sqrt():
     max_rse = np.max(max_rse)
     assert max_rse < MAX_RSE
 
+
+@pytest.mark.parametrize("tensor", [False, True])
+def test_complex_sqrt_near_real_axis(tensor):
+    """Retain small components lost by subtracting nearly equal values."""
+    x = np.array([1+1e-5j, 1-1e-5j, -1+1e-5j, -1-1e-5j,
+                  0j, 1e30+1e30j, 1e-30+1e-30j], dtype=np.complex64)
+    if tensor:
+        re, im = cpx_sqrt((mi.TensorXf(x.real.copy()),
+                           mi.TensorXf(x.imag.copy())))
+        actual = re.numpy() + 1j*im.numpy()
+    else:
+        actual = complex_sqrt(mi.Complex2f(mi.Float(x.real),
+                                           mi.Float(x.imag))).numpy()
+    expected = np.sqrt(x)
+    np.testing.assert_allclose(actual.real, expected.real, rtol=2e-6, atol=0.)
+    np.testing.assert_allclose(actual.imag, expected.imag, rtol=2e-6, atol=0.)
+
+
+@pytest.mark.parametrize("value", [1+0j, 1+1e-5j, -1+1e-5j, 1j, -1j])
+@pytest.mark.parametrize("imaginary_input", [False, True])
+def test_complex_sqrt_gradient_near_real_axis(value, imaginary_input):
+    """The analytic derivative is preserved away from the branch cut."""
+    re, im = mi.Float(value.real), mi.Float(value.imag)
+    variable = im if imaginary_input else re
+    dr.enable_grad(variable)
+    y_r, y_i = cpx_sqrt((re, im))
+    dr.forward(variable, flags=dr.ADFlag.ClearNone)
+    derivative = (1j if imaginary_input else 1) / (2*np.sqrt(value))
+    actual = complex(float(dr.grad(y_r)[0]), float(dr.grad(y_i)[0]))
+    np.testing.assert_allclose(actual, derivative, rtol=2e-5, atol=1e-7)
+
+
 #############################################################
 # Tests - Fresnel coefficients and Materials
 #############################################################

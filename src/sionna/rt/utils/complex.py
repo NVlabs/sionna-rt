@@ -115,17 +115,25 @@ def cpx_sqrt(
     The tensor is represented as a tuple of two real-valued tensors,
     corresponding to the real and imaginary part, respectively.
 
-    The following formula is implemented to compute the square roots of complex
-    numbers:
-    https://en.wikipedia.org/wiki/Square_root#Algebraic_formula
+    Computes the principal square root without cancellation near the real
+    axis. The larger component is computed directly, and the smaller one
+    follows from the imaginary part of the squared result.
 
     :param x: A tensor
     """
     x_r = x[0]
     x_i = x[1]
-    r = dr.safe_sqrt(dr.square(x_r) + dr.square(x_i))
-    y_r = dr.safe_sqrt(0.5*(r + x_r))
-    y_i = dr.sign(x_i)*dr.safe_sqrt(0.5*(r - x_r))
+    # Compute the larger component directly; the difference r - abs(x_r)
+    # loses precision near the real axis. Recover the smaller component
+    # from 2 * real(sqrt(x)) * imag(sqrt(x)) = imag(x).
+    r = dr.hypot(x_r, x_i)
+    positive = x_r >= 0
+    magnitude = dr.select(positive, x_r, -x_r)
+    big = dr.safe_sqrt(0.5*r + 0.5*magnitude)
+    nonzero = big > 0
+    small = dr.select(nonzero, x_i, 0.) / dr.select(nonzero, 2*big, 1.)
+    y_r = dr.select(positive, big, dr.abs(small))
+    y_i = dr.select(positive, small, dr.copysign(big, x_i))
     return (y_r, y_i)
 
 def cpx_convert(
