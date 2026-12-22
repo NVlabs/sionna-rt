@@ -253,6 +253,63 @@ def test_complex_sqrt():
     max_rse = np.max(max_rse)
     assert max_rse < MAX_RSE
 
+
+@pytest.mark.parametrize("tensor", [False, True])
+def test_complex_sqrt_near_real_axis(tensor):
+    """Retain small components lost by subtracting nearly equal values."""
+    x = np.array([1+1e-5j, 1-1e-5j, -1+1e-5j, -1-1e-5j,
+                  0j, 1e30+1e30j, 1e-30+1e-30j], dtype=np.complex64)
+    if tensor:
+        re, im = cpx_sqrt((mi.TensorXf(x.real.copy()),
+                           mi.TensorXf(x.imag.copy())))
+        actual = re.numpy() + 1j*im.numpy()
+    else:
+        actual = complex_sqrt(mi.Complex2f(mi.Float(x.real),
+                                           mi.Float(x.imag))).numpy()
+    expected = np.sqrt(x)
+    np.testing.assert_allclose(actual.real, expected.real, rtol=2e-6, atol=0.)
+    np.testing.assert_allclose(actual.imag, expected.imag, rtol=2e-6, atol=0.)
+
+
+def test_complex_sqrt_real_axis():
+    """Positive real inputs must have an exactly zero imaginary root."""
+    # Sample the lossless slab radicands from issue #79.
+    theta = np.deg2rad(np.linspace(0., 80., 1600, endpoint=False))
+    values = (6.27 - np.sin(theta)**2).astype(np.float32)
+    result = complex_sqrt(mi.Complex2f(mi.Float(values), 0.))
+    assert dr.all(dr.imag(result) == 0.)
+    np.testing.assert_allclose(dr.real(result).numpy(), np.sqrt(values),
+                               rtol=2e-6, atol=0.)
+
+
+@pytest.mark.parametrize("thickness", [0.012, 0.2])
+def test_lossless_slab_energy_conservation(thickness):
+    """A lossless slab must conserve reflected and transmitted power."""
+    # Regression for the Metal-specific energy gain reported in issue #79.
+    theta = np.deg2rad(np.linspace(0., 80., 1600, endpoint=False))
+    cos_theta = mi.Float(np.cos(theta).astype(np.float32))
+    r_te, r_tm, t_te, t_tm = itu_coefficients_single_layer_slab(
+        cos_theta, mi.Complex2f(6.27, 0.), mi.Float(thickness),
+        mi.Float(speed_of_light / 3.5e9))
+    for reflected, transmitted in [(r_te, t_te), (r_tm, t_tm)]:
+        energy = dr.squared_norm(reflected) + dr.squared_norm(transmitted)
+        np.testing.assert_allclose(energy.numpy(), 1., rtol=1e-5, atol=0.)
+
+
+@pytest.mark.parametrize("value", [1+0j, 1+1e-5j, -1+1e-5j, 1j, -1j])
+@pytest.mark.parametrize("imaginary_input", [False, True])
+def test_complex_sqrt_gradient_near_real_axis(value, imaginary_input):
+    """The analytic derivative is preserved away from the branch cut."""
+    re, im = mi.Float(value.real), mi.Float(value.imag)
+    variable = im if imaginary_input else re
+    dr.enable_grad(variable)
+    y_r, y_i = cpx_sqrt((re, im))
+    dr.forward(variable, flags=dr.ADFlag.ClearNone)
+    derivative = (1j if imaginary_input else 1) / (2*np.sqrt(value))
+    actual = complex(float(dr.grad(y_r)[0]), float(dr.grad(y_i)[0]))
+    np.testing.assert_allclose(actual, derivative, rtol=2e-5, atol=1e-7)
+
+
 #############################################################
 # Tests - Fresnel coefficients and Materials
 #############################################################
