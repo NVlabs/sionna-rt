@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 from os.path import join
+from types import SimpleNamespace
 import tempfile
 
 import drjit as dr
@@ -19,6 +20,7 @@ from sionna.rt.scene import Scene, load_scene
 from sionna.rt import PathSolver, RadioMapSolver
 from sionna.rt.rcs import ScatteringModel, SensingTarget
 from sionna.rt.utils.meshes import transform_mesh
+from sionna.rt.utils.render import make_render_sensor
 
 
 def add_example_radio_devices(scene: Scene):
@@ -54,6 +56,33 @@ def test_render_to_file_converts_uint8_formats(monkeypatch, extension):
     scene.render_to_file(camera=None, filename=f"rendering{extension}")
 
     assert bitmap.component_format == mi.Struct.Type.UInt8
+
+
+@pytest.mark.parametrize(
+    "use_preview, fov, expected_fov, expected_axis",
+    [
+        (False, None, 45., "x"),
+        (False, 40., 40., "x"),
+        (True, None, 40., "y"),
+        (True, 40., 40., "x"),
+    ],
+)
+def test_render_sensor_fov_axis(monkeypatch, use_preview, fov,
+                                expected_fov, expected_axis):
+    """Explicit angles are horizontal; inherited preview angles are vertical."""
+    scene = SimpleNamespace(_preview_widget=SimpleNamespace(
+        camera=SimpleNamespace(position=(0., 0., 2.5), near=0.1,
+                               far=100., fov=40.),
+        orbit=SimpleNamespace(target=(1., 0., 2.5)),
+    ))
+    camera = "preview" if use_preview else mi.ScalarTransform4f()
+    # Inspect the configuration passed to Mitsuba without rendering images.
+    monkeypatch.setattr(mi, "load_dict", lambda props: props)
+    props = make_render_sensor(scene, camera, (300, 200), fov)
+    assert props["fov"] == expected_fov
+    assert props["fov_axis"] == expected_axis
+    assert props["film"]["width"] == 300
+    assert props["film"]["height"] == 200
 
 
 def get_example_paths(scene: Scene):

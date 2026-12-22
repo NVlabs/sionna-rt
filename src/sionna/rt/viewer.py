@@ -29,7 +29,7 @@ class Viewer:
         Defaults to (655,500).
 
     fov: float
-        Field of view, in degrees.
+        Vertical field of view, in degrees.
         Defaults to 45 degrees.
 
     background: str

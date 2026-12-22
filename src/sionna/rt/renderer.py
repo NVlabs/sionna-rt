@@ -105,9 +105,10 @@ def render(scene: rt.Scene,
         Size of the rendered figure.
 
     fov: float
-        Field of view [deg]. If `None`, the field of view will
-        default to 45 degrees, unless `camera` is set to `"preview"`, in
-        which case the field of view of the preview camera is used.
+        Horizontal field of view [deg] when explicitly provided. If `None`,
+        the horizontal field of view defaults to 45 degrees, except when
+        `camera` is `"preview"`, in which case the vertical field of view of
+        the preview camera is reused.
 
     clip_at: float | None
         If not ``None``, the scene geometry will be clipped (cut) by a plane
