@@ -42,9 +42,9 @@ class ImageMethod:
     by spawning rays toward the images, first from the target, then from the
     intersection points of the rays with the scene. These intersection
     points are the final vertices of the paths for specular reflections and
-    refractions. If intersections with other primitives than the ones computed
-    during the candidates generation are found, then the paths are discarded,
-    i.e., flagged as a non-valid candidate.
+    refractions. Backtracking can change the intersected primitives. Pure
+    specular reflections with identical endpoints and the same ordered
+    sequence of triangles have a unique image-method solution.
     """
 
     def __init__(self):
@@ -138,11 +138,30 @@ class ImageMethod:
                 diffraction_point, valid_candidate, paths)
 
         # Backtrack
-        valid_candidate = self._backtrack(scene, paths, diffraction,
-                                          diffraction_lit_region,
-                                          paths_targets,
-                                          sf_source, sf_start_depth,
-                                          valid_candidate, src_boxes)
+        valid_candidate, pure, chain, error, changed = self._backtrack(
+            scene, paths, diffraction, diffraction_lit_region, paths_targets,
+            sf_source, sf_start_depth, valid_candidate, src_boxes)
+
+        # Prefer exact image matches before re-tracing displaced candidates.
+        valid_candidate &= ~self._duplicate_reflections(
+            paths, pure & valid_candidate, chain, error)
+        changed &= valid_candidate
+        dr.schedule(valid_candidate)
+        if dr.any(changed):
+            # An earlier plane change can move later hits across triangle
+            # boundaries. Rebuild the entire reflection chain once, rejecting
+            # paths that remain inconsistent or become occluded.
+            self._compute_images(paths, False, sf_source, sf_start_depth,
+                                 changed)
+            # _backtrack updates its validity mask in place. Keep the
+            # original mask so failed retries also replace the first result.
+            valid, _, new_chain, _, unstable = self._backtrack(
+                scene, paths, False, diffraction_lit_region, paths_targets,
+                sf_source, sf_start_depth, dr.copy(changed), src_boxes)
+            valid_candidate &= ~changed | (valid & ~unstable)
+            chain = dr.select(changed, new_chain, chain)
+            valid_candidate &= ~self._duplicate_reflections(
+                paths, pure & valid_candidate, chain, error)
 
         ## ## ## ## ## ##
 
@@ -435,7 +454,8 @@ class ImageMethod:
                    sf_source: mi.Point3f,
                    sf_start_depth: mi.UInt,
                    valid_candidate: mi.Bool,
-                   src_boxes: SourceExclusionBoxes | None = None) -> mi.Bool:
+                   src_boxes: SourceExclusionBoxes | None = None
+                   ) -> Tuple[mi.Bool, mi.Bool, mi.UInt, mi.Float, mi.Bool]:
         r"""
         Traces backwards from the targets to the images of the sources
 
@@ -460,7 +480,9 @@ class ImageMethod:
         :param src_boxes: Boxes which do not occlude the segments that reach
         their source, one per source
 
-        :return: Updated ``valid_candidate`` array
+        :return: Validity, reflection-only mask, triangle sequence hash,
+            sum of squared image displacements, and mask of pure reflections
+            requiring a new image computation
         """
 
         max_depth = paths.max_depth
@@ -491,6 +513,10 @@ class ImageMethod:
 
         active = dr.copy(valid_candidate)
         depth = dr.full(mi.UInt, max_depth, paths.buffer_size)
+        reflections_only = dr.copy(is_specular_chain)
+        chain = mi.sample_tea_32(src_indices, paths.target_indices)[0]
+        error = dr.zeros(mi.Float, paths.buffer_size)
+        changed = dr.full(mi.Bool, False, paths.buffer_size)
         was_none = dr.full(mi.Bool, True, paths.buffer_size)
         was_diffraction = dr.full(mi.Bool, False, paths.buffer_size)
         vertex = dr.copy(paths_targets)
@@ -579,31 +605,30 @@ class ImageMethod:
             hit_expected_prim = (expected_shape == si_shape) \
                                 & (expected_prim_ind == si_scene.prim_index)
 
-            # If a different triangle was hit, check if it would have produced
-            # the same image (i.e. it is coplanar with the original)
+            # The preceding image (or the source) is the point mirrored at
+            # this depth. Reflect it in the plane that was actually hit.
             check_image = valid_inter & ~hit_expected_prim & specular_reflection
+            previous = paths_base.get_vertex(depth - 1, check_image)
+            previous = dr.select(depth == sf_start_depth, sf_source, previous)
+            image = point_plane_reflection(previous, si_scene.n, si_scene.p,
+                                           check_image)
+            delta = dr.squared_norm(ray_target - image)
+            error += dr.select(check_image, delta, 0.)
 
-            expected_shape_ptr = dr.reinterpret_array(mi.MeshPtr,
-                                                      expected_shape)
-            expected_f = expected_shape_ptr.face_indices(expected_prim_ind,
-                                                         check_image)
-            expected_n = expected_shape_ptr.face_normal(expected_prim_ind,
-                                                        check_image)
-            # Any point on the triangle works
-            expected_p = expected_shape_ptr.vertex_position(expected_f[0],
-                                                            check_image)
-
-            # Compute the image of the image through the expected triangle
-            exp_img_img = ray_target - 2 *\
-                dr.dot((ray_target - expected_p), expected_n) * expected_n
-            # Same through the triangle actually being hit
-            new_img_img = ray_target - 2 *\
-                dr.dot((ray_target - si_scene.p), si_scene.n) * si_scene.n
-
+            # Keep the existing 1 cm bound. A smaller displacement may still
+            # change the finite surface supporting a reflection. Flag changes
+            # above the relative precision of the ray for re-evaluation.
+            changed |= check_image & (delta > EPSILON_FLOAT**2
+                                       * dr.squared_norm(k))
             valid_specular = specular_reflection & (
-                hit_expected_prim
-                | (dr.squared_norm(exp_img_img - new_img_img) < 1e-4)
+                hit_expected_prim | (delta < 1e-4)
             )
+
+            reflections_only &= (~valid_inter | specular_reflection
+                                 | first_segment)
+            key = mi.sample_tea_32(chain ^ si_shape, si_scene.prim_index)[0]
+            chain = dr.select(specular_reflection, key, chain)
+
             # Refractions don't affect path geometry, so they are always valid
             valid_inter &= valid_specular | refraction | should_not_intersect
 
@@ -678,10 +703,58 @@ class ImageMethod:
             was_none = dr.copy(none)
             was_diffraction = dr.copy(diffraction)
 
+        # Materialize the loop outputs together with the updated vertices.
+        changed &= valid_candidate & reflections_only
+        dr.schedule(valid_candidate, reflections_only, chain, error, changed)
+
         # If the candidate is valid, then update the direction of departure
         specular_chain = (sf_start_depth == 1) & valid_candidate
         vertex = paths.get_vertex(sf_start_depth, specular_chain)
         d_tx = dr.normalize(vertex - sf_source)
         paths.set_k_tx(d_tx, specular_chain)
 
-        return valid_candidate
+        return valid_candidate, reflections_only, chain, error, changed
+
+    @staticmethod
+    @dr.syntax
+    def _duplicate_reflections(paths: PathsBuffer, active: mi.Bool,
+                               chain: mi.UInt, error: mi.Float) -> mi.Bool:
+        """Identify repeated solutions after the final triangles are known.
+
+        :param paths: Backtracked paths
+        :param active: Valid paths made solely of specular reflections
+        :param chain: Hash of the endpoint indices and ordered triangle IDs
+        :param error: Sum of squared image displacements along the path
+
+        :return: Mask of duplicate paths to discard
+        """
+        # Link all entries in each bucket. A hash collision alone must never
+        # drop a distinct path, even if it shares a bucket with a duplicate.
+        size = paths.buffer_size
+        active = dr.copy(active)
+        index = dr.arange(mi.UInt, size)
+        bucket = chain % dr.opaque(mi.UInt, size)
+        end = 0xffffffff
+        head = dr.full(mi.UInt, end, size)
+        link = dr.scatter_exch(head, index, bucket, active)
+        dr.eval(head, link, bucket, error)
+        other = dr.gather(mi.UInt, head, bucket, active)
+        duplicate = dr.full(mi.Bool, False, size)
+        while dr.hint(active, mode="symbolic"):
+            # Prefer the closest image match. Break ties by buffer index,
+            # independently of the insertion order into the bucket.
+            score = dr.gather(mi.Float, error, other, active)
+            same = active & ((score < error)
+                             | ((score == error) & (other < index)))
+            for ids in (paths.source_indices, paths.target_indices):
+                same &= dr.gather(mi.UInt, ids, other, same) == ids
+            for i in range(paths.max_depth):
+                a = index * paths.max_depth + i
+                b = other * paths.max_depth + i
+                for buf in (paths.shapes, paths.primitives):
+                    same &= (dr.gather(mi.UInt, buf.array, a, same)
+                             == dr.gather(mi.UInt, buf.array, b, same))
+            duplicate |= same
+            other = dr.gather(mi.UInt, link, other, active)
+            active &= ~duplicate & (other != end)
+        return duplicate
