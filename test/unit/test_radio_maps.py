@@ -476,6 +476,39 @@ def test_stop_threshold_passes_through_measurement_surface():
     assert np.sum(g_ref) > 0.0
 
 
+@pytest.mark.parametrize("diffuse_reflection", (False, True))
+def test_russian_roulette_preserves_power(diffuse_reflection):
+    """Russian roulette must preserve the power of the radio map, with and
+    without diffuse reflections and for several transmitters."""
+
+    scene = load_scene(rt.scene.box, merge_shapes=False)
+    scene.objects["box"].radio_material = ITURadioMaterial(
+        "concrete", "concrete", 0.1, scattering_coefficient=0.4)
+    scene.tx_array = default_array()
+    scene.add(Transmitter(name="tx-0", position=mi.Point3f(0.0, 0.0, 2.5)))
+    scene.add(Transmitter(name="tx-1", position=mi.Point3f(1.5, -1.0, 3.0)))
+
+    def power(seed, rr_depth):
+        rm = RadioMapSolver()(scene,
+                              max_depth=3,
+                              cell_size=mi.Point2f(0.5, 0.5),
+                              center=mi.Point3f(0.0, 0.0, 1.5),
+                              orientation=mi.Point3f(0.0),
+                              size=mi.Point2f(8.0, 8.0),
+                              samples_per_tx=1_000_000,
+                              los=False,
+                              diffuse_reflection=diffuse_reflection,
+                              refraction=False,
+                              seed=seed,
+                              rr_depth=rr_depth)
+        return np.sum(rm.path_gain.numpy(), axis=(1, 2))
+
+    for seed in (1, 2, 3):
+        ref = power(seed, -1)
+        assert np.all(ref > 0.0)
+        assert np.allclose(power(seed, 1), ref, rtol=0.05, atol=0.0)
+
+
 def validate_cm(los=False,
                 specular_reflection=False,
                 diffuse_reflection=False,

@@ -138,7 +138,8 @@ class RadioMapSolver:
         \end{cases}
 
     where :math:`a_d` is the path coefficient corresponding to the ray (without
-    the distance-based pathloss) and
+    the distance-based pathloss, and with the power of a diffusely reflected ray
+    taken over all the directions into which it can be scattered) and
     :math:`p_c` the maximum probability with which to continue a path (``rr_prob``).
     The first case consists in continuing the ray, whereas the second case consists
     in terminating the ray. When the ray is continued, the scaling by
@@ -805,8 +806,14 @@ class RadioMapSolver:
             # surface crossings are pass-through and must neither terminate nor
             # reweight the ray.
             rr_inactive = mp_int | (depth < rr_depth)
+            # A diffuse reflection scales the field by the square root of the
+            # solid angle of the ray tube, which is of the order of
+            # 1/samples_per_tx, and starts a new tube. The power of the ray
+            # relative to its power at the source therefore includes the
+            # current solid angle divided by the initial one.
+            rel_solid_angle = solid_angle * samples_per_tx / (4. * dr.pi)
             # User specify a maximum probability of continuing tracing
-            rr_continue_prob = dr.minimum(gain, rr_prob)
+            rr_continue_prob = dr.minimum(gain * rel_solid_angle, rr_prob)
             rr_continue = sampler.next_1d() < rr_continue_prob
             active &= (rr_inactive | rr_continue)
 
