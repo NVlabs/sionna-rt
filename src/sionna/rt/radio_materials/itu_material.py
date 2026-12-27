@@ -148,9 +148,12 @@ class ITURadioMaterial(RadioMaterial):
         if color is not None and has_props:
             props["color"] = mi.ScalarColor3f(color)
 
-        # Frequency update callback
+        # Frequency update callback. The parameters are looked up only once, so
+        # that this material does not change if its type is later registered
+        # again or deregistered.
+        itu_props = ITU_MATERIALS_PROPERTIES[itu_type]
         def cb(f: float):
-            return itu_material(itu_type, f)
+            return itu_material(itu_type, f, itu_props)
 
         if has_props:
             super().__init__(scattering_pattern=scattering_pattern,

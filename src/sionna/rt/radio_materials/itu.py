@@ -76,7 +76,11 @@ ITU_MATERIALS_PROPERTIES = {
 }
 
 
-def itu_material(name: str, f: mi.Float) -> Tuple[mi.Float, mi.Float]:
+def itu_material(
+    name: str,
+    f: mi.Float,
+    props: dict | None = None
+) -> Tuple[mi.Float, mi.Float]:
     r"""
     Evaluates the real component of the relative permittivity and the
     conductivity [S/m] of the ITU material `name` for the frequency `f` [Hz]
@@ -84,15 +88,18 @@ def itu_material(name: str, f: mi.Float) -> Tuple[mi.Float, mi.Float]:
     Implements model from Section 2.1.4 of recommendation ITU-R P2040.
 
     :param name: Name of the ITU material to evaluate.
-        Must be a key of `ITU_MATERIALS_PROPERTIES`.
+        Must be a key of `ITU_MATERIALS_PROPERTIES` if ``props`` is not given.
     :param f: Frequency [Hz]
+    :param props: Optional mapping of frequency ranges to ITU parameters. If set
+        to `None`, the current entry of `ITU_MATERIALS_PROPERTIES` is used.
 
     :return: Real component of the relative permittivity and conductivity [S/m]
     """
 
-    if name not in ITU_MATERIALS_PROPERTIES:
-        raise ValueError(f"Unknown ITU material '{name}'")
-    props = ITU_MATERIALS_PROPERTIES[name]
+    if props is None:
+        if name not in ITU_MATERIALS_PROPERTIES:
+            raise ValueError(f"Unknown ITU material '{name}'")
+        props = ITU_MATERIALS_PROPERTIES[name]
 
     f_ghz = f/1e9
 

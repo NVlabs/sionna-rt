@@ -892,9 +892,21 @@ def test09_deregister_itu_radio_material():
     with pytest.raises(Exception, match="Invalid ITU material type"):
         scene_with_material("itu_custom_wood")
 
-    # Scenes that are already loaded are not affected
+    # Scenes that are already loaded are not affected, also if the frequency
+    # changes or the name is registered again
+    rm = scene.radio_materials["itu_custom_wood"]
+    assert dr.allclose(rm.relative_permittivity, 2.5)
+    scene.frequency = 5e9
+    assert dr.allclose(rm.conductivity, 0.05)
+    register_itu_radio_material("custom_wood",
+                                {(0.1, 100.0): (4.0, 0.0, 0.2, 0.0)})
+    scene.frequency = 6e9
+    assert dr.allclose(rm.relative_permittivity, 2.5)
+    assert dr.allclose(rm.conductivity, 0.06)
+    new_scene = scene_with_material("itu_custom_wood")
     assert dr.allclose(
-        scene.radio_materials["itu_custom_wood"].relative_permittivity, 2.5)
+        new_scene.radio_materials["itu_custom_wood"].relative_permittivity, 4.0)
+    deregister_itu_radio_material("custom_wood")
 
     # Names that are not registered are ignored
     deregister_itu_radio_material("custom_wood")
