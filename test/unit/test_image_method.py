@@ -269,6 +269,115 @@ def ray_trace_box_knife_scene():
 # Unit tests
 ############################################################
 
+def _panel_scene(panels):
+    """Extrude each pair of (x, z) endpoints along y to form two triangles."""
+    vertices, faces = [], []
+    for panel in panels:
+        i = len(vertices)
+        vertices.extend((x, y, z) for y in (-2., 2.) for x, z in panel)
+        faces.extend([(i, i+1, i+3), (i, i+3, i+2)])
+    mesh = mi.Mesh("panels", len(vertices), len(faces))
+    params = mi.traverse(mesh)
+    params["vertex_positions"] = np.array(vertices, np.float32).ravel()
+    params["faces"] = np.array(faces, np.uint32).ravel()
+    params.update()
+    scene = load_scene()
+    mat = rt.RadioMaterial("floor", relative_permittivity=5.)
+    obj = rt.SceneObject(mi_mesh=mesh, name="panels", radio_material=mat)
+    scene.edit(add=obj)
+    return scene
+
+
+@pytest.mark.parametrize("x,slope,step", [
+    (-0.3, 0., 0.),          # Coplanar triangles
+    (-0.3, 0.001, 0.),       # Only the left plane
+    (0.3, 0.001, 0.),        # Only the right plane
+    (-0.001, 0.001, 0.),     # Two distinct reflections near the seam
+    (0.001, -0.001, 0.),     # Neither reflection lies on its panel
+    (-0.3, 0., 0.002),       # Parallel planes with different offsets
+    (-1.00003, 0., 0.002),   # Hits straddle a panel's diagonal
+    (-1.00003, 0., 0.0005),  # Only one candidate survives plane hashing
+])
+def test_reflections_on_adjacent_panels(x, slope, step):
+    """A change of triangle during backtracking must respect the plane."""
+    scene = _panel_scene([
+        ((-2., 0.), (0., 0.)), ((0., step), (2., step + 2*slope))
+    ])
+
+    _, _, _, vertices, _, _ = ray_trace(
+        scene, mi.Point3f(x, -1., 2.), mi.Point3f(x, 1., 2.),
+        num_samples=16384, max_num_paths=64, max_depth=1,
+        specular_reflection=True, diffuse_reflection=False,
+        diffraction=False, refraction=False)
+
+    # By symmetry each reflection is the midpoint projected onto its plane.
+    right = (x + (2. - step)*slope) / (1. + slope**2)
+    expected = ([x] if x < 0. else []) + ([right] if right > 0. else [])
+    np.testing.assert_allclose(np.sort(vertices[:, 0, 0]), expected,
+                               rtol=0., atol=5e-5)
+    np.testing.assert_allclose(vertices[:, 0, 1], 0., atol=5e-5)
+
+
+def test_reflections_on_adjacent_panels_with_gap():
+    """The corrected reflection falls in the gap between the panels."""
+    scene = _panel_scene([
+        ((-2., -0.002), (-0.001, -1e-6)), ((0.001, 0.), (2., 0.))
+    ])
+    x = 0.0002
+    _, _, _, vertices, _, _ = ray_trace(
+        scene, mi.Point3f(x, -1., 2.), mi.Point3f(x, 1., 2.),
+        num_samples=16384, max_num_paths=64, max_depth=1,
+        specular_reflection=True, diffuse_reflection=False,
+        diffraction=False, refraction=False)
+    # The left plane projects to x > 0.001. The right plane projects to x.
+    assert len(vertices) == 0
+
+
+def test_reflections_on_stepped_floor_and_ceiling():
+    """Keep both orders and separate receivers after changing primitives."""
+    scene = _panel_scene([
+        ((-2., 1.), (0., 1.)), ((0., 1.0006), (2., 1.0006)),
+        ((-2., 6.0007), (0., 6.0007)), ((0., 6.0013), (2., 6.0013))
+    ])
+    _, targets, types, vertices, _, _ = ray_trace(
+        scene, mi.Point3f(-0.3, -1., 3.), mi.Point3f(-0.3, [0.8, 1.], 3.),
+        num_samples=16384, max_num_paths=64, max_depth=2,
+        specular_reflection=True, diffuse_reflection=False,
+        diffraction=False, refraction=False)
+
+    # The four physical paths per link hit just the left halves.
+    for y in (0.8, 1.):
+        sequences = []
+        for i in np.where(np.isclose(targets[:, 1], y))[0]:
+            z = vertices[i, types[i] == InteractionType.SPECULAR, 2]
+            np.testing.assert_allclose(z, np.where(z < 3., 1., 6.0007),
+                                       rtol=0., atol=5e-5)
+            sequences.append(tuple(np.round(z).astype(int)))
+        assert sorted(sequences) == [(1,), (1, 6), (6,), (6, 1)]
+
+
+def test_reflections_on_stepped_floor_diagonal():
+    """Changing the floor image can move the ceiling hit across a diagonal."""
+    scene = _panel_scene([
+        ((-2., 0.), (0., 0.)), ((0., 0.002), (2., 0.002)),
+        ((-2., 5.), (2., 5.))
+    ])
+    x = 0.39985
+    _, _, types, vertices, _, _ = ray_trace(
+        scene, mi.Point3f(x, -1., 2.), mi.Point3f(x, 1., 2.),
+        num_samples=16384, max_num_paths=64, max_depth=2,
+        specular_reflection=True, diffuse_reflection=False,
+        diffraction=False, refraction=False)
+
+    # The unfolded vertical distance is 2*(5 - 0.002). Using the left
+    # floor instead would give y=0.4, on the other side of y=x.
+    assert len(vertices) == 4
+    both = types[:, 1] == InteractionType.SPECULAR
+    ceiling = vertices[both & (vertices[:, 0, 2] < 2.), 1, :]
+    np.testing.assert_allclose(ceiling, [[x, 1. - 6./9.996, 5.]],
+                               rtol=0., atol=2e-5)
+
+
 def test_specular_chains_specular_reflections():
     r"""
     Test paths consisting of specular reflections only
