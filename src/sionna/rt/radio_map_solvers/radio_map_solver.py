@@ -296,8 +296,12 @@ class RadioMapSolver:
         :param specular_reflection: Enable specular reflections
         :param diffuse_reflection: Enable diffuse reflections
         :param refraction: Enable refraction
-        :param diffraction: Enable diffraction
-        :param edge_diffraction: Enable diffraction on free floating edges
+        :param diffraction: Enable diffraction. The two faces of a wedge
+            must share both vertex indices of the edge in one mesh. See
+            ``remove_duplicate_vertices`` in :func:`~sionna.rt.load_scene`.
+        :param edge_diffraction: With ``diffraction=True``, also treat mesh
+            boundaries as free edges of a single sheet. This does not join
+            faces across meshes into a wedge.
         :param diffraction_lit_region: Enable diffraction in the lit region
         :param seed: Non-negative seed
         :param rr_depth: Depth from which on to start Russian roulette.
