@@ -190,8 +190,12 @@ class PathSolver:
         :param specular_reflection: Enables specular reflection
         :param diffuse_reflection: Enables diffuse reflection
         :param refraction: Enables refraction
-        :param diffraction: Enables diffraction
-        :param edge_diffraction: Enables diffraction on free floating edges
+        :param diffraction: Enables diffraction. The two faces of a wedge
+            must share both vertex indices of the edge in one mesh. See
+            ``remove_duplicate_vertices`` in :func:`~sionna.rt.load_scene`.
+        :param edge_diffraction: With ``diffraction=True``, also treats mesh
+            boundaries as free edges of a single sheet. This does not join
+            faces across meshes into a wedge.
         :param diffraction_lit_region: Enables diffraction in the lit region
         :param seed: Non-negative seed. A fixed seed does not guarantee
                      deterministic results unless the solver is constructed with

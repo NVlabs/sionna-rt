@@ -1247,14 +1247,19 @@ def load_scene(filename: str | None = None,
         from `Mitsuba 3 <https://mitsuba.readthedocs.io/en/stable/src/key_topics/scene_format.html>`_.
         For `None`, an empty scene is created.
 
-    :param merge_shapes: If set to `True`, shapes that share
-        the same radio material are merged.
+    :param merge_shapes: If set to `True` (default), merge compatible shapes
+        that share the same radio material. Merging shapes alone leaves
+        duplicate vertices in place.
 
     :param merge_shapes_exclude_regex: Optional regex to exclude shapes from
         merging. Only used if ``merge_shapes`` is set to `True`.
 
-    :param remove_duplicate_vertices: If set to `True`, duplicate vertices are
-        removed from the scene objects.
+    :param remove_duplicate_vertices: If set to `True`, merge vertices at
+        identical positions within each mesh after shape merging. For
+        example, with ``merge_shapes=True`` this can restore a shared edge
+        for wedge diffraction between a wall and a roof that use the same
+        radio material. Shapes with different radio materials stay in
+        separate meshes.
     """
     if filename is None:
         return Scene()
@@ -1290,12 +1295,13 @@ def load_scene_from_string(
     Loads a scene from an XML string.
 
     :param xml_string: XML string containing the scene.
-    :param merge_shapes: If set to `True`, shapes that share
-        the same radio material are merged.
+    :param merge_shapes: If set to `True`, merge compatible shapes that
+        share the same radio material.
     :param merge_shapes_exclude_regex: Optional regex to exclude shapes from
         merging. Only used if ``merge_shapes`` is set to `True`.
-    :param remove_duplicate_vertices: If set to `True`, duplicate vertices are
-        removed from the scene objects.
+    :param remove_duplicate_vertices: If set to `True`, merge vertices at
+        identical positions within each resulting mesh. See
+        :func:`~sionna.rt.load_scene` for the effect on wedge diffraction.
     """
     processed = process_xml(xml_string, merge_shapes=merge_shapes,
                         merge_shapes_exclude_regex=merge_shapes_exclude_regex)
