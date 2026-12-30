@@ -264,3 +264,89 @@ def test02_radio_map(param):
         loss_threshold=2e-3,
         plot_name=f"{param}_calibration_radio_map.png",
     )
+
+
+@pytest.mark.parametrize("path_type, device", [
+    ("los", "tx"),
+    ("los", "rx"),
+    ("specular", "tx"),
+    ("specular", "rx"),
+    ("diffuse", "rx"),
+])
+def test03_synthetic_array_phase(path_type, device):
+    """
+    Checks the gradient of the phase shift between the first and the last
+    antenna of a synthetic array with respect to the position of the device
+    against central differences.
+
+    For diffuse reflections, only the receiver is tested, as the reflection
+    points are sampled from the transmitter.
+    """
+    num_ant = 16
+    positions = {"tx": (-0.3, 0.0, 0.5), "rx": (0.6, 0.2, 1.0)}
+
+    scene = load_scene(rt.scene.simple_reflector, merge_shapes=False)
+    scene.frequency = 28e9
+    for name in positions:
+        array = PlanarArray(
+            num_rows=1,
+            num_cols=num_ant if name == device else 1,
+            pattern="iso",
+            polarization="V",
+        )
+        setattr(scene, f"{name}_array", array)
+    scene.add(Transmitter("tx", position=positions["tx"]))
+    scene.add(Receiver("rx", position=positions["rx"]))
+    scene.objects["reflector"].radio_material = RadioMaterial(
+        "my-mat",
+        thickness=0.1,
+        relative_permittivity=5.0,
+        conductivity=1.0,
+        scattering_coefficient=0.7 if path_type == "diffuse" else 0.0,
+    )
+
+    solver = PathSolver()
+    solver.loop_mode = "evaluated"
+
+    def phase_shift(offset):
+        x, y, z = positions[device]
+        scene.get(device).position = mi.Point3f(x, y + offset, z)
+        paths = solver(
+            scene,
+            max_depth=1,
+            samples_per_src=20,
+            los=path_type == "los",
+            specular_reflection=path_type == "specular",
+            diffuse_reflection=path_type == "diffuse",
+            refraction=False,
+            seed=1,
+        )
+        a_real, a_imag = paths.a
+        num_paths = a_real.shape[-1]
+        assert num_paths > 0
+
+        # Coefficients of the first path for the first and last antenna
+        first, last = 0, (num_ant - 1) * num_paths
+        first_real = dr.gather(mi.Float, a_real.array, first)
+        first_imag = dr.gather(mi.Float, a_imag.array, first)
+        last_real = dr.gather(mi.Float, a_real.array, last)
+        last_imag = dr.gather(mi.Float, a_imag.array, last)
+        return dr.atan2(
+            last_imag * first_real - last_real * first_imag,
+            last_real * first_real + last_imag * first_imag,
+        )
+
+    offset = mi.Float(0.0)
+    dr.enable_grad(offset)
+    dr.backward(phase_shift(offset))
+    grad = dr.grad(offset).numpy().item()
+
+    step = 1e-3
+    diff = (
+        phase_shift(mi.Float(step)).numpy().item()
+        - phase_shift(mi.Float(-step)).numpy().item()
+    )
+    # Wrap the difference to [-pi, pi]
+    diff = np.angle(np.exp(1j * diff))
+
+    assert np.isclose(grad, diff / (2 * step), rtol=1e-2)
