@@ -144,6 +144,10 @@ class ImageMethod:
                                           sf_source, sf_start_depth,
                                           valid_candidate, src_boxes)
 
+        # Attach the paths to the surfaces they interact with
+        self._attach_to_surfaces(paths, paths_targets, sf_source,
+                                 sf_start_depth, valid_candidate)
+
         ## ## ## ## ## ##
 
         # Update the candidate valid status
@@ -685,3 +689,83 @@ class ImageMethod:
         paths.set_k_tx(d_tx, specular_chain)
 
         return valid_candidate
+
+    def _attach_to_surfaces(self,
+                            paths: PathsBuffer,
+                            paths_targets: mi.Point3f,
+                            sf_source: mi.Point3f,
+                            sf_start_depth: mi.UInt,
+                            valid_candidate: mi.Bool) -> None:
+        r"""
+        Enables gradient backpropagation from the vertices and directions of
+        the specular suffixes to the surfaces they interact with
+
+        The images are computed by ``_compute_images()`` from the detached
+        vertices of the candidates, and may come from another triangle of the
+        same plane than the one hit when backtracking. This function solves the
+        image method again for the planes of the triangles that were hit, which
+        does not require tracing rays, and only uses the result to replace the
+        gradients. The values of the paths are not modified.
+
+        Paths with a diffraction are left untouched.
+
+        ``paths`` is updated in-place.
+
+        :param paths: Paths processed by ``_backtrack()``
+        :param paths_targets: Positions of the targets
+        :param sf_source: Positions of the sources of the specular suffixes
+        :param sf_start_depth: Depths at which the specular suffixes start
+        :param valid_candidate: Flags specifying valid candidates
+        """
+
+        depths = range(1, paths.max_depth + 1)
+
+        active = dr.copy(valid_candidate)
+        for depth in depths:
+            int_type = paths.get_interaction_type(mi.UInt(depth), True)
+            active &= int_type != InteractionType.DIFFRACTION
+
+        # Images of the source, and planes of the surfaces
+        image = mi.Point3f(sf_source)
+        images, normals, points, in_suffix = [], [], [], []
+        for depth in depths:
+            int_type = paths.get_interaction_type(mi.UInt(depth), active)
+            specular = int_type == InteractionType.SPECULAR
+            refraction = int_type == InteractionType.REFRACTION
+            valid = active & (depth >= sf_start_depth) & (specular | refraction)
+            normal, point, _, _ = paths.get_primitive_props(
+                mi.UInt(depth), return_normal=True, return_vertices=True,
+                active=valid)
+            image = point_plane_reflection(image, normal, point,
+                                           valid & specular)
+            images.append(image)
+            normals.append(normal)
+            points.append(point)
+            in_suffix.append(valid)
+
+        # Nothing to do if no gradients are required
+        if not dr.grad_enabled(images, normals, points, paths_targets):
+            return
+
+        # Intersect the segments that connect the targets to the images with
+        # the planes
+        vertex = mi.Point3f(paths_targets)
+        for i in reversed(range(len(images))):
+            valid = in_suffix[i]
+            d = images[i] - vertex
+            t = dr.dot(points[i] - vertex, normals[i])\
+                / dr.dot(d, normals[i])
+            vertex = dr.select(valid, vertex + t*d, vertex)
+            depth = mi.UInt(i + 1)
+            value = paths.get_vertex(depth, valid)
+            paths.set_vertex(depth, dr.replace_grad(value, vertex), valid)
+
+            # Direction of arrival, if this is the last interaction
+            last = valid if i == len(images) - 1 else valid & ~in_suffix[i + 1]
+            k_rx = dr.normalize(vertex - paths_targets)
+            paths.set_k_rx(dr.replace_grad(paths.k_rx, k_rx), last)
+
+        # Direction of departure of specular chains
+        k_tx = dr.normalize(vertex - sf_source)
+        paths.set_k_tx(dr.replace_grad(paths.k_tx, k_tx),
+                       (sf_start_depth == 1) & in_suffix[0])

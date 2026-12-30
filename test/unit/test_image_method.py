@@ -486,3 +486,84 @@ def test_edge_diffraction_simple(lit_region):
 
     num_paths = paths.buffer_size
     assert num_paths == EXPECTED_NUM_PATHS[lit_region]
+
+
+def _rectangle(name, corners, conductivity=0.5):
+    """Builds a scene object from the four corners of a rectangle"""
+    mesh = mi.Mesh(name, 4, 2)
+    params = mi.traverse(mesh)
+    params["vertex_positions"] = np.array(corners, dtype=np.float32).ravel()
+    params["faces"] = np.array([[0, 1, 2], [0, 2, 3]], dtype=np.uint32).ravel()
+    params.update()
+    material = rt.RadioMaterial(f"{name}-material", relative_permittivity=5.0,
+                                conductivity=conductivity, thickness=0.2)
+    return rt.SceneObject(mi_mesh=mesh, name=name, radio_material=material)
+
+
+@pytest.mark.parametrize("name, attribute, axis, max_depth, refraction", [
+    # The path is reflected by `right`. `left` lies in the same plane.
+    ("left", "position", 1, 1, False),
+    ("right", "position", 1, 1, False),
+    ("right", "orientation", 0, 1, False),
+    # Paths reflected by both the walls and the floor
+    ("right", "position", 1, 2, False),
+    ("floor", "position", 2, 2, False),
+    # The path goes through `glass` before and after the reflection
+    ("right", "position", 1, 3, True),
+])
+def test_gradient_wrt_surfaces(name, attribute, axis, max_depth, refraction):
+    """
+    Checks the gradient of the strength of reflected paths with respect to the
+    position and orientation of the surfaces against central differences
+    """
+    objects = [
+        _rectangle("left", [[-10, 0, 0], [0, 0, 0], [0, 0, 10], [-10, 0, 10]]),
+        _rectangle("right", [[0, 0, 0], [10, 0, 0], [10, 0, 10], [0, 0, 10]]),
+    ]
+    if max_depth == 2:
+        objects.append(_rectangle(
+            "floor", [[-10, 0, 0], [10, 0, 0], [10, 20, 0], [-10, 20, 0]]))
+    if refraction:
+        objects.append(_rectangle(
+            "glass", [[-10, 2, 0], [10, 2, 0], [10, 2, 10], [-10, 2, 10]],
+            conductivity=0.001))
+
+    scene = rt.load_scene()
+    scene.edit(add=objects)
+    scene.frequency = 28e9
+    scene.tx_array = rt.PlanarArray(num_rows=1, num_cols=1, pattern="iso",
+                                    polarization="V")
+    scene.rx_array = scene.tx_array
+    scene.add(rt.Transmitter("tx", position=(-6, 5, 4)))
+    scene.add(rt.Receiver("rx", position=(9, 4, 5)))
+
+    solver = rt.PathSolver()
+    solver.loop_mode = "evaluated"
+    initial = getattr(scene.get(name), attribute).numpy().ravel().tolist()
+
+    def log_strength(offset):
+        value = list(initial)
+        value[axis] = value[axis] + offset
+        setattr(scene.get(name), attribute, mi.Point3f(*value))
+        paths = solver(scene, max_depth=max_depth, los=False,
+                       refraction=refraction, seed=1)
+        # Ensure that there is a path with the expected number of interactions
+        num_inter = np.sum(paths.interactions.numpy() != InteractionType.NONE,
+                           axis=0)
+        assert np.max(num_inter) == max_depth
+        a_real, a_imag = paths.a
+        strength = dr.sum(dr.square(a_real) + dr.square(a_imag), axis=None)
+        return 0.5 * dr.log(strength)
+
+    offset = mi.Float(0.0)
+    dr.enable_grad(offset)
+    dr.backward(log_strength(offset))
+    grad = dr.grad(offset).numpy().item()
+
+    step = 2e-2 if attribute == "position" else 2e-3
+    diff = (
+        log_strength(mi.Float(step)).numpy().item()
+        - log_strength(mi.Float(-step)).numpy().item()
+    ) / (2 * step)
+
+    assert np.isclose(grad, diff, rtol=1e-2, atol=1e-3), (grad, diff)
