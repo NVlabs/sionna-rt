@@ -106,6 +106,11 @@ class ImageMethod:
         # generation process
         valid_candidate = ~paths.valid
 
+        # The other paths skip the image method, so their directions need to be
+        # attached to the endpoints separately
+        self._attach_directions(paths, src_positions, tgt_positions,
+                                ~valid_candidate)
+
         # Gather the source and target of every path
         paths_sources, paths_targets\
             = self._gather_paths_sources_targets(paths, src_positions,
@@ -155,6 +160,43 @@ class ImageMethod:
     ##################################################
     # Internal methods
     ##################################################
+
+    def _attach_directions(self,
+                           paths: PathsBuffer,
+                           src_positions: mi.Point3f,
+                           tgt_positions: mi.Point3f,
+                           active: mi.Bool) -> None:
+        r"""
+        Recomputes the directions of paths that do not go through the image
+        method, i.e., line-of-sight paths and paths ending with a diffuse
+        reflection, to enable gradient backpropagation to their endpoints
+
+        The direction of departure of paths ending with a diffuse reflection is
+        left untouched, as it is sampled independently of the endpoints.
+
+        ``paths`` is updated in-place.
+
+        :param paths: Paths
+        :param src_positions: Positions of the sources
+        :param tgt_positions: Positions of the targets
+        :param active: Flags specifying the paths to update
+        """
+
+        sources, targets = self._gather_paths_sources_targets(
+            paths, src_positions, tgt_positions, active)
+
+        # Last point of the path before the target
+        num_inter = paths.num_interactions()
+        has_inter = active & (num_inter > 0)
+        los = active & (num_inter == 0)
+        last_vertex = dr.select(has_inter,
+                                paths.get_vertex(dr.maximum(num_inter, 1),
+                                                 has_inter),
+                                sources)
+
+        k_rx = dr.normalize(mi.Vector3f(last_vertex - targets))
+        paths.set_k_rx(k_rx, active)
+        paths.set_k_tx(-k_rx, los)
 
     def _gather_paths_sources_targets(self,
                                       paths,
