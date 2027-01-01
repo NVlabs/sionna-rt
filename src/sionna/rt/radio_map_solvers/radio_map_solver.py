@@ -881,6 +881,12 @@ class RadioMapSolver:
             tx_indices, wedges_index, num_txs, dr.width(wedges.length))
         tx_positions_ = dr.gather(mi.Point3f, tx_positions, tx_indices)
 
+        # Wedge discovery orients face 0 toward the transmitter that
+        # found the wedge. The deduplicated list is shared, so restore
+        # that convention for the transmitter of each sampled ray.
+        incident = sampled_wedges.o - tx_positions_
+        sampled_wedges.swap_faces(dr.dot(incident, sampled_wedges.n0) > 0)
+
         # Ensure that we sample consistently, regardless of which direction
         # of the edge was stored in `wedges`.
         p1 = sampled_wedges.o
