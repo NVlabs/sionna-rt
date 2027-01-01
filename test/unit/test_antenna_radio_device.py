@@ -220,3 +220,27 @@ def test_friis_link_budget_iso_antennas():
     assert np.abs(np.angle(a0)) < 1e-5
     # Sanity: carrier frequency used by the empty scene is physical.
     assert wavelength == pytest.approx(speed_of_light / float(scene.frequency.numpy()[0]))
+
+
+@pytest.mark.parametrize("n", [1000, 2000])
+def test_isotropic_gain_quadrature(n):
+    """Check the finite-grid sum, including the endpoint convention."""
+    array = PlanarArray(num_rows=1, num_cols=1, pattern="iso",
+                        polarization="V", polarization_model="tr38901_2")
+    d, peak, efficiency = array.antenna_pattern.compute_gain(
+        num_samples=n, verbose=False)
+
+    # Sum of sin(j*pi/n), j=0,...,n-1, equals cot(pi/(2*n)).
+    angle = np.pi/(2*n)
+    expected = angle/np.tan(angle)
+    np.testing.assert_allclose(peak[0], 1., rtol=1e-6)
+    np.testing.assert_allclose(efficiency[0], expected, rtol=2e-6)
+    np.testing.assert_allclose(d[0], 1./expected, rtol=2e-6)
+
+
+def test_gain_needs_nonpolar_samples():
+    """A one-row grid only includes the pole, where the weight is zero."""
+    array = PlanarArray(num_rows=1, num_cols=1, pattern="iso",
+                        polarization="V", polarization_model="tr38901_2")
+    with pytest.raises(ValueError, match="at least 2"):
+        array.antenna_pattern.compute_gain(num_samples=1, verbose=False)

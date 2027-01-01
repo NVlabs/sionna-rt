@@ -348,8 +348,8 @@ class AntennaPattern(ABC):
 
         :param polarization_direction: Polarization direction (0 | 1)
 
-        :param num_samples: Number of discretization steps
-            for numerical integration
+        :param num_samples: Number of discretization steps for numerical
+            integration (at least 2)
 
         :param verbose: If `True`, the results are pretty printed.
 
@@ -370,6 +370,8 @@ class AntennaPattern(ABC):
             Gain [dB]: 7.99998570013805
             Efficiency [%]: 65.67826867103577
         """
+        if num_samples < 2:
+            raise ValueError("num_samples must be at least 2")
         pattern = self[polarization_direction]
 
         # Create angular meshgrid
@@ -385,8 +387,9 @@ class AntennaPattern(ABC):
         g_max = dr.max(g)
 
         # Compute radiation efficiency
-        dtheta = theta[1]-theta[0]
-        dphi = phi[1]-phi[0]
+        # Both endpoint-exclusive grids use the same step. Subtracting
+        # two consecutive Float32 samples near -pi loses precision.
+        dtheta = dphi = dr.pi / num_samples
         eta_rad = dr.sum(g*dr.sin(theta_grid)*dtheta*dphi)/(4*dr.pi)
 
         # Compute directivity
