@@ -765,6 +765,11 @@ class RadioMapSolver:
             # and (ii) it has not hit the measurement plane
             scene_int = active & ~mp_int
 
+            # Material sampling reuses si_scene.t for the solid angle.
+            # Save the geometric distance first, including mesh sensor hits
+            # for which si_mp and si_scene refer to the same interaction.
+            segment_length = dr.select(scene_int, si_scene.t, si_mp.t)
+
             # Sample the BSDF
             # Sample random numbers to sample the BSDF
             sample1 = sampler.next_1d()
@@ -798,7 +803,7 @@ class RadioMapSolver:
             # Update the ray tube length
             if dr.hint(stop_threshold is not None, mode="scalar"):
                 ray_tube_length = dr.select(diffuse, 0.0, ray_tube_length)
-                ray_tube_length += dr.select(scene_int, si_scene.t, si_mp.t)
+                ray_tube_length += segment_length
 
             # Is the depth threshold to activate Russian roulette reached?
             # Apply Russian roulette only at scene interactions. Measurement-
