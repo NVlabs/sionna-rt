@@ -18,6 +18,31 @@ from sionna.rt.utils import (itu_coefficients_single_layer_slab,
 from sionna.rt.antenna_pattern import antenna_pattern_to_world_implicit
 
 
+@pytest.mark.parametrize("deterministic", [False, True])
+def test_shared_wedge_once(deterministic):
+    """Opposite faces of the same edge give one diffracted path."""
+    scene = load_scene(sionna.rt.scene.simple_street_canyon, merge_shapes=False)
+    scene.frequency = 3.5e9
+    scene.tx_array = PlanarArray(num_rows=1, num_cols=1, pattern="iso",
+                                 polarization="V")
+    scene.rx_array = PlanarArray(num_rows=1, num_cols=1, pattern="iso",
+                                 polarization="V")
+    tx = Transmitter("tx", mi.Point3f(-30., 0., 10.))
+    rx = Receiver("rx", mi.Point3f(30., 0., 1.5))
+    scene.add(tx)
+    scene.add(rx)
+    tx.look_at(rx.position)
+    paths = PathSolver(deterministic=deterministic)(
+        scene, max_depth=1, samples_per_src=100_000, diffraction=True, seed=1
+    )
+    mask = paths.interactions.numpy().reshape(-1) == InteractionType.DIFFRACTION
+    points = paths.vertices.numpy().reshape(-1, 3)[mask]
+    # Each vertical corner has a unique stationary point for this link.
+    for xy in ((-15.11901, -8.613335), (-15.11901, 9.571564)):
+        distance = np.linalg.norm(points[:, :2] - xy, axis=1)
+        assert np.count_nonzero(distance < 1e-4) == 1
+
+
 @pytest.fixture
 def solver_and_scene():
     return PathSolver(), load_scene()

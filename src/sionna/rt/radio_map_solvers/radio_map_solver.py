@@ -706,7 +706,7 @@ class RadioMapSolver:
                 for i in range(num_hashes):
                     hash_value = self.edge_hash_functions[i](
                         wedges_.o,
-                        wedges_.o + wedges_.e_hat * wedges_.length
+                        wedges_.end
                     )
                     counter_ind = hash_value % RadioMapSolver._WEDGE_INTERSECTIONS_SIZE
                     sample_counter = dr.scatter_inc(wedges_counters[i],
@@ -884,9 +884,9 @@ class RadioMapSolver:
         # Ensure that we sample consistently, regardless of which direction
         # of the edge was stored in `wedges`.
         p1 = sampled_wedges.o
-        v2 = sampled_wedges.length * sampled_wedges.e_hat
+        v2 = sampled_wedges.end - p1
         swap_wedges, _, _ = self.edge_hash_functions[-1].should_swap(
-            p1, sampled_wedges.o + v2, apply_quantization=False
+            p1, sampled_wedges.end, apply_quantization=False
         )
         # Sample points on the wedges
         sample1 = sampler.next_1d()
