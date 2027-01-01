@@ -440,6 +440,28 @@ def test_mesh_radio_map_path_gain_invariant_to_normal_flip():
     assert np.allclose(g_pos, g_neg, rtol=1e-6, atol=0.0)
 
 
+def test_stop_threshold_uses_geometric_distance():
+    """Changing the launch solid angle must not change the stopping range."""
+    scene = load_scene(rt.scene.box)
+    scene.tx_array = default_array()
+    scene.add(Transmitter(name="tx", position=mi.Point3f(0.0, 0.0, 2.5)))
+    solver = RadioMapSolver()
+    # The nearest wall is 2.5 m away. Even a perfect reflection at
+    # 3.5 GHz has gain at most (wavelength / (4*pi*2.5))**2, about
+    # -51 dB. A -35 dB cutoff must reject every reflected ray.
+    common = {
+        "max_depth": 1, "los": False, "refraction": False,
+        "center": mi.Point3f(0.0, 0.0, 1.5), "orientation": mi.Point3f(0.0),
+        "size": mi.Point2f(8.0), "cell_size": mi.Point2f(1.0),
+    }
+    for n in (16, 64):
+        reference = solver(scene, samples_per_tx=n, **common).path_gain.numpy()
+        stopped = solver(scene, samples_per_tx=n, stop_threshold=-35.,
+                         **common).path_gain.numpy()
+        assert np.sum(reference) > 0
+        assert np.all(stopped == 0)
+
+
 def test_stop_threshold_passes_through_measurement_surface():
     """A negligible stop_threshold must not kill rays at measurement crossings.
 
