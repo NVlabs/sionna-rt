@@ -24,13 +24,14 @@ class WedgeGeometry:
         was passed to :py:func:`wedge_geometry` at construction time. This index
         is **not** updated by :py:meth:`swap_faces`, so after a face swap it may
         no longer index an edge of the current ``prim0``. Use it together with
-        the construction-time primitive, or treat ``(o, e_hat, length)`` as the
+        the construction-time primitive, or treat ``(o, end)`` as the
         geometric edge identity after orientation changes.
     :param o: Origin of the edge
     :param e_hat: Normalized edge direction vector
     :param length: Edge length
     :param n0: Normal of the first face
     :param nn: Normal of the second face
+    :param end: Opposite endpoint of the edge, in mesh coordinates
     """
     shape : mi.MeshPtr
     prim0: mi.UInt
@@ -41,6 +42,12 @@ class WedgeGeometry:
     length: mi.Float
     n0: mi.Normal3f
     nn: mi.Normal3f
+    end: mi.Point3f = None
+
+    def __post_init__(self):
+        # Support callers constructing a wedge without mesh endpoints.
+        if self.end is None:
+            self.end = mi.Point3f(self.o + self.length * self.e_hat)
 
     @classmethod
     def build_with_size(cls, size: int) -> "WedgeGeometry":
@@ -51,9 +58,9 @@ class WedgeGeometry:
         Flips the 0 and n faces
 
         When ``flip`` is true, swaps ``prim0``/``primn`` and ``n0``/``nn``, and
-        reverses the edge parameterization (``o``, ``e_hat``). ``local_edge`` is
-        left unchanged: it remains the local edge index of the primitive used
-        when this record was built, not of the post-swap ``prim0``.
+        reverses the edge parameterization (``o``, ``end``, ``e_hat``).
+        ``local_edge`` remains the local edge index of the primitive used
+        when this record was built.
 
         :param flip: Mask indicating which wedges to flip
         """
@@ -67,8 +74,8 @@ class WedgeGeometry:
         self.prim0 = prim0_
         self.primn = primn_
 
-        self.o = dr.select(flip, self.o + self.length * self.e_hat,
-                           self.o)
+        self.o, self.end = (dr.select(flip, self.end, self.o),
+                            dr.select(flip, self.o, self.end))
         self.e_hat = dr.select(flip, -self.e_hat, self.e_hat)
 
 
@@ -189,7 +196,10 @@ def wedge_geometry(mesh: mi.MeshPtr | mi.Mesh,
     e_hat = mi.Vector3f(e_hat)
     n0 = mi.Normal3f(n0)
     nn = mi.Normal3f(nn)
-    wedge = WedgeGeometry(mesh, prim0, primn, local_edge0, o, e_hat, length, n0, nn)
+    # Reconstructing an endpoint from the normalized direction can move it
+    # across both quantization grids when the same edge is sampled in reverse.
+    end = mi.Point3f(dr.select(flip_e, e0, e1))
+    wedge = WedgeGeometry(mesh, prim0, primn, local_edge0, o, e_hat, length, n0, nn, end)
     return wedge
 
 def wedge_interior_angle(n0: mi.Normal3f, nn: mi.Normal3f) -> mi.Float:

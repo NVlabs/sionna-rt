@@ -463,8 +463,7 @@ class SBCandidateGenerator:
             # Encode the current plane as a 3D vector
             for i in range(num_hashes):
                 plane_hash = self.plane_hash_functions[i](si_scene.n, si_scene.p)
-                edge_hash = self.edge_hash_functions[i](wedges.o,
-                                                        wedges.o + wedges.e_hat*wedges.length)
+                edge_hash = self.edge_hash_functions[i](wedges.o, wedges.end)
                 inter_hash = dr.select(int_type == InteractionType.SPECULAR, plane_hash, int_type)
                 inter_hash = dr.select(int_type == InteractionType.DIFFRACTION, edge_hash, inter_hash)
                 hashes[i] = hash_fnv1a(inter_hash, h=hashes[i])

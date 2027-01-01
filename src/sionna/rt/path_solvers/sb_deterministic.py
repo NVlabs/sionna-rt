@@ -529,7 +529,7 @@ class SBDeterministicCandidateGenerator(SBCandidateGenerator):
                 for i in range(num_hashes):
                     plane_hash = self.plane_hash_functions[i](si_scene.n, si_scene.p)
                     edge_hash = self.edge_hash_functions[i](
-                        wedges.o, wedges.o + wedges.e_hat * wedges.length
+                        wedges.o, wedges.end
                     )
                     inter_hash = dr.select(
                         int_type == InteractionType.SPECULAR, plane_hash, int_type

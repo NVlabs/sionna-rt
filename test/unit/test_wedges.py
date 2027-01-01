@@ -52,3 +52,24 @@ def test_swap_faces():
     assert dr.allclose(wedge.nn, old_nn)
     assert dr.allclose(wedge.o, old_o)
     assert dr.allclose(wedge.e_hat, old_e_hat)
+
+def test_swap_exact_wedge_endpoints():
+    """Recover original vertices even when normalization loses precision."""
+    mesh = mi.Mesh("two-triangles", 4, 2)
+    params = mi.traverse(mesh)
+    vertices = np.array([
+        [-0.030794144, 0., 0.], [50.94381, 0., 0.],
+        [0., 1., 0.], [0., 0., 1.]
+    ], dtype=np.float32)
+    params["vertex_positions"] = vertices.ravel()
+    params["faces"] = [0, 1, 2, 3, 1, 0]
+    params.update()
+    mesh.build_directed_edges()
+
+    wedge = wedge_geometry(mi.MeshPtr(mesh), mi.UInt([0, 1]), mi.UInt([0, 1]))
+    before = np.array(wedge.o).copy()
+    np.testing.assert_array_equal(np.sort(before[0]), vertices[:2, 0])
+    wedge.swap_faces(mi.Bool(True))
+    np.testing.assert_array_equal(np.array(wedge.o), before[:, ::-1])
+    wedge.swap_faces(mi.Bool([True, False]))
+    np.testing.assert_array_equal(np.array(wedge.o), before[:, [0, 0]])
