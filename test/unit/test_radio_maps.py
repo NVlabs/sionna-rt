@@ -212,6 +212,45 @@ def test_multitransmitter_diffraction_map_normalization():
     assert np.isclose(relative_power, 1.0, rtol=0.3)
 
 
+def test_multitransmitter_diffraction_opposite_sides():
+    """A shared edge must face each incident wave, independent of TX order."""
+    def powers(xs, lit):
+        scene = load_scene(rt.scene.floor_wall, merge_shapes=False)
+        scene.tx_array = default_array()
+        for i, x in enumerate(xs):
+            scene.add(Transmitter(name=f"tx-{i}", position=[x, 0., 1.5]))
+        rm = RadioMapSolver()(
+            scene=scene,
+            center=mi.Point3f(0., 0., 1.),
+            orientation=mi.Point3f(0.),
+            size=mi.Point2f(4., 4.),
+            cell_size=mi.Point2f(1., 1.),
+            samples_per_tx=200_000,
+            max_depth=1,
+            los=False,
+            specular_reflection=False,
+            diffuse_reflection=False,
+            refraction=False,
+            diffraction=True,
+            edge_diffraction=True,
+            diffraction_lit_region=lit,
+            seed=42,
+        )
+        return rm.path_gain.numpy().sum(axis=(1, 2))
+
+    # The vertical wall separates the sources. Each source sees the
+    # opposite side of the same physical edges. Compare integrated gains
+    # because the two sampler lanes draw different diffraction points.
+    xs = (-1., 1.)
+    for lit in (False, True):
+        single = np.array([powers([x], lit)[0] for x in xs])
+        assert np.all(single > 0)
+        for order in (xs, xs[::-1]):
+            expected = single if order == xs else single[::-1]
+            np.testing.assert_allclose(powers(order, lit), expected,
+                                       rtol=0.15, atol=0.)
+
+
 def test_diffraction_shadow_region_angular_weight():
     """Shadow-only and full-cone sampling estimate the same shadow map."""
 
