@@ -136,11 +136,12 @@ def polarization_model_tr38901_1(
 
     sin_psi = sin_slant*cos_phi
     cos_psi = cos_slant*sin_theta + sin_slant*sin_phi*cos_theta
-    norm = dr.sqrt(1. -
-                dr.square(cos_slant*cos_theta - sin_slant*sin_phi*sin_theta))
-    inv_norm = dr.select(isclose(norm, mi.Float(0.0), atol=1e-5),
-                        1.0,
-                        dr.rcp(norm))
+    # Use the transverse components directly. Subtracting the squared
+    # axial projection from one loses the norm near the axis in Float32.
+    # Mask before rsqrt so the derivative stays finite at zero.
+    norm_sq = dr.square(cos_psi) + dr.square(sin_psi)
+    near_axis = norm_sq < dr.square(mi.Float(1e-5))
+    inv_norm = dr.rsqrt(dr.select(near_axis, 1., norm_sq))
     sin_psi = sin_psi * inv_norm
     cos_psi = cos_psi * inv_norm
     c_theta = cos_psi * c_theta_tilde

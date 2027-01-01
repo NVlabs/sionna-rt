@@ -32,6 +32,40 @@ class _PatternHolder(AntennaPattern):
                                              mi.Complex2f(0, 0))]
 
 
+@pytest.mark.parametrize("slant", [0., np.pi/4])
+def test_model1_near_axis_power(slant):
+    """A slant rotation preserves power outside the regularized cap."""
+    from sionna.rt.antenna_pattern import polarization_model_tr38901_1
+
+    # At phi = -pi/2 the length of the transverse projection is
+    # abs(sin(theta - slant)). All samples exceed the 1e-5 cutoff.
+    theta = mi.Float([1.1e-5, 1e-4, 3e-4, 1e-3]) + slant
+    a, b = polarization_model_tr38901_1(mi.Complex2f(1.), theta,
+                                       mi.Float(-dr.pi/2), mi.Float(slant))
+    power = dr.square(dr.abs(a)) + dr.square(dr.abs(b))
+    np.testing.assert_allclose(power.numpy(), 1., rtol=1e-5)
+
+
+def test_model1_axis_gradient():
+    """Keep the unnormalized projection inside the cap and finite AD."""
+    from sionna.rt.antenna_pattern import polarization_model_tr38901_1
+
+    theta = mi.Float([0., 5e-6, 1e-4])
+    dr.enable_grad(theta)
+    a, _ = polarization_model_tr38901_1(mi.Complex2f(1.), theta,
+                                       mi.Float(0.), mi.Float(0.))
+    dr.backward(dr.sum(a.real))
+    np.testing.assert_allclose(a.real.numpy()[:2], [0., 5e-6], atol=1e-10)
+    np.testing.assert_allclose(dr.grad(theta).numpy(), [1., 1., 0.],
+                               atol=2e-3)
+
+    # At the cutoff sin(theta) rounds to theta in Float32. As in
+    # isclose, the cutoff itself is outside the regularized interval.
+    a, _ = polarization_model_tr38901_1(mi.Complex2f(1.), mi.Float(1e-5),
+                                       mi.Float(0.), mi.Float(0.))
+    np.testing.assert_allclose(a.real.numpy(), 1., rtol=1e-5)
+
+
 def test_antenna_pattern_rejects_invalid_patterns_lists():
     pattern = _PatternHolder()
 
