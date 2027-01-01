@@ -31,6 +31,25 @@ def complex_relative_permittivity(
     eta = mi.Complex2f(eta_r, -eta_i)
     return eta
 
+
+def _normal_index(c: mi.Float, eta: mi.Complex2f):
+    """Normal index and the matched-interface reciprocal."""
+    # Near grazing, subtracting 1 - c^2 can erase c^2. Near normal
+    # incidence, subtracting 1 from eta can instead erase a small eta.
+    delta = eta - 1.
+    z = dr.select(dr.abs(c) < .5, delta + dr.square(c),
+                  eta - (1. - c)*(1. + c))
+    matched = (eta.real == 1.) & (eta.imag == 0.) & (c >= 0.)
+    root = complex_sqrt(dr.select(matched, mi.Complex2f(1.), z))
+
+    # At a match, a = c and da/deta = 1/(2c) for positive c. Only
+    # the first derivative of the product with zero contrast is needed.
+    inv = .5 / dr.maximum(dr.detach(c), dr.smallest(mi.Float))
+    inv = dr.select(c > 0., inv, 0.)
+    a = dr.select(matched, c + inv*delta, root)
+    return a, matched, inv
+
+
 def fresnel_reflection_coefficients_simplified(
     cos_theta: mi.Float,
     eta: mi.Complex2f
@@ -46,16 +65,16 @@ def fresnel_reflection_coefficients_simplified(
     :return: Transverse electric :math:`r_{\perp}` and magnetic :math:`r_{\parallel}` Fresnel reflection coefficients
     """
 
-    sin_theta_sqr = 1. - cos_theta*cos_theta # sin^2(theta)
-    a = complex_sqrt(eta - sin_theta_sqr)
+    a, matched, inv = _normal_index(cos_theta, eta)
 
-    # TE coefficient
-    r_te = (cos_theta - a)*dr.rcp(cos_theta + a)
+    def reflection(x):
+        # At a match both denominators are real and equal to 2c.
+        # A complex reciprocal would square this small number.
+        den = dr.select(matched, mi.Complex2f(1.), x + a)
+        return (x - a)*dr.select(matched, mi.Complex2f(inv), dr.rcp(den))
 
-    # TM coefficient
-    r_tm = (eta*cos_theta - a)*dr.rcp(eta*cos_theta + a)
+    return reflection(cos_theta), reflection(eta*cos_theta)
 
-    return r_te, r_tm
 
 def itu_coefficients_single_layer_slab(
     cos_theta: mi.Float,
@@ -80,11 +99,9 @@ def itu_coefficients_single_layer_slab(
     :return: Transverse electric reflection coefficient :math:`R_{eTE}`, transverse magnetic reflection coefficient :math:`R_{eTM}`, transverse electric refraction coefficient :math:`T_{eTE}`, and transverse magnetic refraction coefficient :math:`T_{eTM}`
     """
 
-    # sin^2(theta)
-    sin_theta_sqr = 1. - dr.square(cos_theta)
-
-    # Compute `q` - Equation (44)
-    q = dr.two_pi*d*dr.rcp(wavelength)*complex_sqrt(eta - sin_theta_sqr)
+    # Use the same stable normal index as the interface calculation.
+    a, _, _ = _normal_index(cos_theta, eta)
+    q = dr.two_pi*d*dr.rcp(wavelength)*a
 
     # Simplified Fresnel coefficients - Equations (37a) and (37b)
     r_te_p, r_tm_p = fresnel_reflection_coefficients_simplified(cos_theta, eta)

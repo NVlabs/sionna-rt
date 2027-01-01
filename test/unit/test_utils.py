@@ -334,6 +334,64 @@ def test_cot_times_f_utd_matches_naive_product_away_from_pole():
     naive = (1.0 / np.tan(psi)) * cpx_convert(f_utd(mi.Float(x)), "numpy")[0]
     assert np.isclose(cpx_convert(y, "numpy")[0], naive, rtol=1e-4)
 
+
+def test_matched_interface_at_grazing_incidence():
+    """Identical media have no reflection even as cos(theta) tends to zero."""
+    c = mi.Float([0., 1e-20, 1e-6, 1e-5, 1e-4, 2e-4, 1e-3, .01])
+    eta = mi.Complex2f(1.)
+    for r in fresnel_reflection_coefficients_simplified(c, eta):
+        np.testing.assert_allclose(r.numpy(), 0., atol=2e-7)
+
+
+def test_matched_slab_at_grazing_incidence():
+    """A vacuum slab introduces only the normal propagation phase."""
+    c = mi.Float([0., 1e-20, 1e-6, 1e-5, 1e-4, 2e-4, 1e-3, .01])
+    d, wl = mi.Float(.1), mi.Float(.125)
+    r_te, r_tm, t_te, t_tm = itu_coefficients_single_layer_slab(
+        c, mi.Complex2f(1.), d, wl)
+    expected = np.exp(-2j*np.pi*float(d[0])/float(wl[0])*c.numpy())
+    for r, t in ((r_te, t_te), (r_tm, t_tm)):
+        np.testing.assert_allclose(r.numpy(), 0., atol=2e-7)
+        np.testing.assert_allclose(t.numpy(), expected, rtol=5e-7)
+
+
+def test_matched_slab_angular_derivative():
+    """The vacuum transmission phase is linear in the incidence cosine."""
+    c = mi.Float([0., 1e-20, 1e-6, 1e-4, .01, .5])
+    dr.enable_grad(c)
+    r1, r2, t1, t2 = itu_coefficients_single_layer_slab(
+        c, mi.Complex2f(1.), mi.Float(.1), mi.Float(.125))
+    dr.forward(c)
+    slope = -2j*np.pi*.1/.125
+    for r, t in ((r1, t1), (r2, t2)):
+        np.testing.assert_allclose(dr.grad(r).numpy(), 0., atol=2e-6)
+        np.testing.assert_allclose(dr.grad(t).numpy(),
+                                   slope*np.exp(slope*c.numpy()), rtol=2e-6)
+
+
+def test_matched_interface_material_derivative():
+    """Matching the index must retain the nonzero permittivity gradient."""
+    c = mi.Float([1e-4, .25, .6, 1.])
+    er = mi.Float(1.)
+    dr.enable_grad(er)
+    te, tm = fresnel_reflection_coefficients_simplified(c, mi.Complex2f(er))
+    dr.forward(er)
+    normal = -1./(4.*c.numpy()**2)
+    np.testing.assert_allclose(dr.grad(te).numpy(), normal, rtol=3e-6)
+    np.testing.assert_allclose(dr.grad(tm).numpy(), normal + .5, rtol=3e-6)
+
+
+def test_fresnel_near_normal_and_grazing():
+    """Retain small indices at normal incidence and contrast at grazing."""
+    c = mi.Float([1., 1., 1e-4, 1e-5])
+    eta = mi.Float([1e-8, 1e-6, 1.000001, 1.0001])
+    te, tm = fresnel_reflection_coefficients_simplified(c, mi.Complex2f(eta))
+    c, eta = c.numpy().astype(float), eta.numpy().astype(float)
+    a = np.sqrt(eta - (1. - c)*(1. + c))
+    for r, x in ((te, c), (tm, eta*c)):
+        np.testing.assert_allclose(r.numpy(), (x - a)/(x + a), atol=3e-7)
+
+
 def test_fresnel_reflection_coefficients_simplified():
     """
     Tests `rt.utils.fresnel_reflection_coefficients_simplified` by comparing its output
