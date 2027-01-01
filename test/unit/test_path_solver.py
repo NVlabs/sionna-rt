@@ -454,6 +454,27 @@ def test_diffuse_reflection_sanity():
     assert np.isclose(power_rt, power_ref, rtol=5e-2)
 
 
+def test_specular_suffix_keeps_distinct_diffuse_samples():
+    """Different diffuse points can share the same reflecting plane."""
+    scene = load_scene(sionna.rt.scene.box, merge_shapes=False)
+    scene.get("box").radio_material.scattering_coefficient = 0.7
+    _iso_v_arrays(scene)
+    scene.add(Transmitter("tx", [4., 3., 1.5]))
+    scene.add(Receiver("rx", [1., 2., 1.]))
+
+    paths = PathSolver()(scene, samples_per_src=1024, max_depth=2,
+                         max_num_paths_per_src=2048, los=False,
+                         specular_reflection=True, diffuse_reflection=True,
+                         refraction=False, seed=1)
+    first, second = paths.interactions.numpy().reshape(2, -1)
+    mask = ((first == InteractionType.DIFFUSE)
+            & (second == InteractionType.SPECULAR))
+    points = paths.vertices.numpy().reshape(2, -1, 3)[0, mask]
+    # There are only six possible final planes. Each diffuse point
+    # contributes its own sample even if the final plane is the same.
+    assert np.unique(points, axis=0).shape[0] > 6
+
+
 def test_diffuse_probability_compensation_unbiased():
     r"""
     Mixed specular/diffuse sampling must match diffuse-only power after

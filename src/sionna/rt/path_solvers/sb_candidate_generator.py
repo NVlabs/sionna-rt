@@ -321,8 +321,7 @@ class SBCandidateGenerator:
         # Store direction of departure
         k_tx = dr.copy(ray.d)
 
-        # Boolean indicating if the sample is a specular chain, i.e., if it
-        # consists only of specular chains.
+        # Only chains with no diffuse interaction can share a candidate.
         specular_chain = dr.full(mi.Bool, True, num_samples)
 
         # Hash of the paths.
@@ -530,8 +529,11 @@ class SBCandidateGenerator:
                                                      counter_ind, new_specular)
                     new_specular &= samples_counter == 0
 
-                # Store the paths
-                store = active & (valid | new_specular)
+                # Distinct diffuse points are independent samples even if
+                # the following planes are identical. These suffixes still
+                # need the image method, so leave `valid` false for them.
+                suffix = ~specular_chain & (specular | transmission) & los_visible
+                store = active & (valid | new_specular | suffix)
 
                 # Increment the per source path counter
                 num_path_per_src = dr.scatter_inc(paths_counter_per_source,
@@ -562,9 +564,6 @@ class SBCandidateGenerator:
 
             # Spawn rays for next iteration
             ray = si_scene.spawn_ray(d=k_world)
-
-            # Reset the value of specular_chain in case of a diffuse reflection
-            specular_chain |= diffuse
 
     def _sample_radio_material(self,
                                si: mi.SurfaceInteraction3f,
