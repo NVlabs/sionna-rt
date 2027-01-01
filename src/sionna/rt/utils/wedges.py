@@ -248,11 +248,11 @@ def sample_wedge_diffraction_point(
 
     mesh = mi.MeshPtr(si.shape)
 
-    # Normal of the surface
-    n_world = si.n
-
-    # Tangent vector perpendicular to the surface normal
-    t = dr.normalize(ki_world - dr.dot(ki_world, n_world) * n_world)
+    # Keep the viewpoint on the incident side for either mesh winding.
+    # The tangential component is invariant under normal reversal.
+    cos_inc = dr.dot(ki_world, si.n)
+    n_world = dr.select(cos_inc > 0, -si.n, si.n)
+    t = dr.normalize(ki_world - cos_inc * si.n)
     # Vector along which the point on the surface is offset to define
     # the silhouette
     d = dr.cos(theta) * n_world + dr.sin(theta) * t
