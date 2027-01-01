@@ -1266,6 +1266,38 @@ def test_mesh_radio_map(los):
     assert nmse_db < -20
 
 
+@pytest.mark.parametrize("slope", [0., 1.])
+@pytest.mark.parametrize("gap", [0., 2.**-22])
+def test_mesh_radio_map_ray_origin(slope, gap):
+    """A hit at the ray origin must leave downstream measurements intact."""
+    scene = load_scene()
+    scene.tx_array = default_array()
+    scene.add(Transmitter(name="tx", position=[0.625, 0.25, 0.875*slope + gap]))
+
+    def gains(depths):
+        mesh = mi.Mesh("layers", 3*len(depths), len(depths))
+        params = mi.traverse(mesh)
+        params["vertex_positions"] = np.array([
+            (x, y, slope*(x+y) - depth)
+            for depth in depths for x, y in ((0., 0.), (1., 0.), (1., 1.))
+        ], dtype=np.float32).ravel()
+        params["faces"] = list(range(3*len(depths)))
+        params.update()
+        radio_map = RadioMapSolver()(
+            scene, measurement_surface=mesh, samples_per_tx=4096,
+            max_depth=0, specular_reflection=False, refraction=False, seed=44
+        )
+        return radio_map.path_gain.numpy().ravel()
+
+    first, second = gains([0., 1.])
+    if gap == 0.:
+        assert first == 0.
+    else:
+        assert first > 0.
+    assert second > 0.
+    np.testing.assert_allclose(second, gains([1.])[0], rtol=1e-4)
+
+
 def test_mesh_radio_map_diffraction_multiple_intersections():
     """Measurement-surface hits do not re-apply diffraction."""
 

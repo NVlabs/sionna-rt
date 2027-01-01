@@ -747,6 +747,18 @@ class RadioMapSolver:
             # Note that we need to redo the LoS test to handle the case where
             # the measurement surface is part of the scene
             update_radio_map = mp_int & ((depth > 0) | los_enabled)
+            if dr.hint(isinstance(radio_map, MeshRadioMap), mode="scalar"):
+                # OptiX can return a small positive t for a ray starting on
+                # a triangle. Test the plane using the original vertices.
+                # Keep mp_int so the ray can continue to other cells.
+                mesh = radio_map.measurement_surface
+                face = mesh.face_indices(si_mp.prim_index,
+                                         active=update_radio_map)
+                a = mi.Point3d(mesh.vertex_position(face.x))
+                b = mi.Point3d(mesh.vertex_position(face.y))
+                c = mi.Point3d(mesh.vertex_position(face.z))
+                normal = dr.cross(b - a, c - a)
+                update_radio_map &= dr.dot(normal, mi.Point3d(ray.o) - a) != 0.
             radio_map.add_paths(e_fields,
                                 array_w,
                                 si_mp,
