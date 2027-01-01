@@ -7,7 +7,7 @@ import drjit as dr
 import mitsuba as mi
 import numpy as np
 
-from sionna.rt.utils.wedges import wedge_geometry
+from sionna.rt.utils.wedges import sample_wedge_diffraction_point, wedge_geometry
 
 
 def test_swap_faces():
@@ -52,3 +52,30 @@ def test_swap_faces():
     assert dr.allclose(wedge.nn, old_nn)
     assert dr.allclose(wedge.o, old_o)
     assert dr.allclose(wedge.e_hat, old_e_hat)
+
+
+def test_silhouette_viewpoint_winding():
+    """The shared edge is visible from the incident side in both windings."""
+    for faces in ([0, 1, 2, 1, 0, 3], [1, 0, 2, 0, 1, 3]):
+        mesh = mi.Mesh("corner", 4, 2)
+        params = mi.traverse(mesh)
+        params["vertex_positions"] = np.array(
+            [[0., 0., -1.], [0., 0., 1.], [-1., 0., 0.], [0., -1., 0.]],
+            dtype=np.float32,
+        ).ravel()
+        params["faces"] = faces
+        params.update()
+        mesh.build_directed_edges()
+        scene = mi.load_dict({"type": "scene", "corner": mesh})
+
+        # Hit the y=0 face 2 cm from the shared z-axis edge.
+        origin = mi.Point3f(.98, 1., 0.)
+        direction = dr.normalize(mi.Vector3f(-1., -1., 0.))
+        si = scene.ray_intersect(mi.Ray3f(origin, direction))
+        assert dr.all(si.is_valid())
+        valid, _, point = sample_wedge_diffraction_point(
+            si, origin, direction, mi.Float([.1, .3, .5, .7, .9]), False
+        )
+        assert dr.any(valid)
+        assert dr.all(~valid | ((dr.abs(point.x) < 1e-6) &
+                                (dr.abs(point.y) < 1e-6)))
