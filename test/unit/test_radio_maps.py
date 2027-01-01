@@ -154,6 +154,30 @@ def test_mesh_radio_map_rejects_degenerate_triangles(
                max_depth=0)
 
 
+@pytest.mark.parametrize("v1, v2, area", [
+    ([1, 0, 0], [1, 2**-12, 0], 2**-13),
+    ([1, 1 + 2**-12, 0], [1 - 2**-12, 1, 0], 2**-25),
+])
+def test_mesh_radio_map_thin_cell(v1, v2, area):
+    """A unit field at normal incidence contributes even for thin cells."""
+    scene = load_scene()
+    scene.add(Transmitter(name="tx", position=mi.Point3f(0, 0, 1)))
+    mesh = mi.Mesh("thin-cell", 3, 1)
+    params = mi.traverse(mesh)
+    params["vertex_positions"] = [0, 0, 0] + v1 + v2
+    params["faces"] = [0, 1, 2]
+    params.update()
+
+    rm = MeshRadioMap(scene, mesh, check_cells_area=True)
+    si = dr.zeros(mi.SurfaceInteraction3f, 1)
+    si.n = mi.Normal3f(0, 0, 1)
+    rm.add_paths([mi.Vector4f(1, 0, 0, 0)], [dr.identity(mi.Matrix4f)],
+                 si, mi.Vector3f(0, 0, -1), mi.UInt(0), mi.Bool(True),
+                 diffracted_paths=False, solid_angle=mi.Float(1))
+    expected = (float(scene.wavelength[0]) / (4 * np.pi))**2 / area
+    np.testing.assert_allclose(rm.path_gain.numpy(), expected, rtol=1e-6)
+
+
 def test_mesh_radio_map_rejects_empty_mesh(radio_map_solver_and_scene):
     _, scene = radio_map_solver_and_scene
     measurement_surface = mi.Mesh("empty-measurement-surface", 0, 0)

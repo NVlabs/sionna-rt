@@ -49,12 +49,7 @@ class MeshRadioMap(RadioMap):
             face_indices = meas_surface.face_indices(
                 dr.arange(mi.UInt, meas_surface.face_count())
             )
-            v0 = meas_surface.vertex_position(face_indices.x)
-            v1 = meas_surface.vertex_position(face_indices.y)
-            v2 = meas_surface.vertex_position(face_indices.z)
-            e1 = v1 - v0
-            e2 = v2 - v0
-            cell_area = 0.5 * dr.norm(dr.cross(e1, e2))
+            cell_area = self._cell_area(meas_surface, face_indices)
             if bool(dr.any(cell_area <= 0)):
                 raise ValueError("`meas_surface` contains degenerate triangles"
                                  " with zero area")
@@ -67,6 +62,25 @@ class MeshRadioMap(RadioMap):
         # Initialize the pathgain map to zero
         self._pathgain_map = dr.zeros(mi.TensorXf,
                                       [self.num_tx, self._cells_count])
+
+    @staticmethod
+    def _cell_area(mesh, indices):
+        """Compute triangle areas for both validation and normalization."""
+        # The Gram determinant can round to zero for nearly parallel
+        # edges. Compute their cross product, retaining the rounding
+        # error of the second product in each component.
+        a = mesh.vertex_position(indices.x)
+        p = mesh.vertex_position(indices.y) - a
+        q = mesh.vertex_position(indices.z) - a
+
+        def det(x, y, z, w):
+            zw = z * w
+            return dr.fma(x, y, -zw) + dr.fma(-z, w, zw)
+
+        cross = mi.Vector3f(det(p.y, q.z, p.z, q.y),
+                            det(p.z, q.x, p.x, q.z),
+                            det(p.x, q.y, p.y, q.x))
+        return 0.5 * dr.norm(cross)
 
     @property
     def measurement_surface(self):
@@ -183,26 +197,15 @@ class MeshRadioMap(RadioMap):
             w /= wedges_samples_cnt
 
         # Normalize by cell area
-        # First, compute the primitive area
-        # Primitive vertices
         meas_surface = self.measurement_surface
         prim_index = meas_surface.face_indices(si.prim_index, active=active)
-        v0 = meas_surface.vertex_position(prim_index[0])
-        v1 = meas_surface.vertex_position(prim_index[1])
-        v2 = meas_surface.vertex_position(prim_index[2])
-        # Cell area
-        v1 = v1 - v0
-        v2 = v2 - v0
-        v1_sq_norm = dr.squared_norm(v1)
-        v2_sq_norm = dr.squared_norm(v2)
-        cell_area = 0.5 * dr.sqrt(v1_sq_norm * v2_sq_norm
-                                  - dr.square(dr.dot(v1, v2)))
+        cell_area = self._cell_area(meas_surface, prim_index)
         # Skip zero-area hits so a bad mesh cannot produce Inf through ``rcp``.
         # When ``check_cells_area`` is `True`, such triangles are also rejected
         # in ``__init__``.
         active = mi.Bool(active) & (cell_area > 0)
         # Apply normalization by cell area
-        w *= dr.rcp(cell_area)
+        w *= dr.rcp(dr.select(active, cell_area, 1.0))
 
         # Apply ray weight and normalization factor
         a *= w * self._normalization_factor
