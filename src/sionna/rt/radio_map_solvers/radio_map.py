@@ -188,15 +188,11 @@ class RadioMap(ABC):
         """
         rss = self.rss
 
-        # Total received power from all transmitters
-        total_pow = dr.sum(rss, axis=0)
-        # [1, ...]
-        total_pow = dr.reshape(mi.TensorXf, total_pow.array,
-                            [1] + list(total_pow.shape))
-
-        # Interference for each transmitter
-        # Numerical issue can cause this value to be slightly negative
-        interference = total_pow - rss
+        # Sum the transmitters strictly before and after each desired link.
+        # Subtracting a strong signal from the total can erase interferers
+        # that are small relative to the signal but large relative to noise.
+        interference = (dr.prefix_sum(rss, axis=0)
+                        + dr.prefix_sum(rss, axis=0, reverse=True))
 
         # Thermal noise
         noise = self._thermal_noise_power
