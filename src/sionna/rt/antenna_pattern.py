@@ -8,6 +8,7 @@
 from abc import ABC
 from typing import Callable, List, Tuple
 import inspect
+import math
 import drjit as dr
 import mitsuba as mi
 import numpy as np
@@ -252,12 +253,18 @@ def v_hw_dipole_pattern(
     :param phi: Azimuth angle [rad]
     """
     k = dr.sqrt(1.643)
-    sin_theta = dr.sin(theta)
-    inv_sin_theta = dr.select(isclose(sin_theta, mi.Float(0.0), atol=1e-5),
-                              1.0,
-                              dr.rcp(sin_theta))
-    c_theta = k*dr.cos(dr.pi/2.*dr.cos(theta)) * inv_sin_theta
-    c_theta = dr.abs(c_theta)
+    sin_theta, cos_theta = dr.sincos(theta)
+    abs_sin = dr.abs(sin_theta)
+    # cos(pi/2 * cos(theta)) = sin(pi/2 * (1 - abs(cos(theta)))).
+    # Factor out the sine before division to preserve the polar slope.
+    scale = (dr.pi/2.)*abs_sin/(1. + dr.abs(cos_theta))
+    # sin(x)/x on [0, pi/2]. The first omitted term is below 4.3e-10.
+    # This also avoids evaluating a singular branch during AD.
+    x2 = dr.square(scale*abs_sin)
+    sinc = 1./math.factorial(13)
+    for n in range(11, 0, -2):
+        sinc = dr.fma(-x2, sinc, 1./math.factorial(n))
+    c_theta = k*scale*sinc
 
     return mi.Complex2f(c_theta, 0)
 

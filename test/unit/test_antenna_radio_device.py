@@ -14,7 +14,7 @@ from sionna.rt import (PlanarArray, AntennaArray, Transmitter, Receiver,
                        PathSolver, load_scene)
 from sionna.rt.antenna_pattern import (AntennaPattern, PolarizedAntennaPattern,
                                        antenna_pattern_to_world_implicit,
-                                       v_iso_pattern)
+                                       v_hw_dipole_pattern, v_iso_pattern)
 from sionna.rt.utils import rotation_matrix, jones_vec_dot
 
 
@@ -131,6 +131,40 @@ def test_radio_device_look_at_sets_orientation(position, target, expected):
     rx = Receiver("rx", position=target)
     tx.look_at(rx)
     assert np.allclose(tx.orientation.numpy()[:, 0], expected, atol=1e-5)
+
+
+def test_half_wave_dipole_field_near_axis():
+    """The field approaches zero linearly on both sides of the pattern."""
+    offsets = np.array([1e-7, 1e-6, 9.99e-6, 1.001e-5, 1e-4, 3e-4,
+                        1e-3, 0.01, 0.5, np.pi/2])
+    theta = mi.Float(np.r_[0., offsets, np.pi-offsets].astype(np.float32))
+    field = v_hw_dipole_pattern(theta, mi.Float(0.))
+    # Use half angles in double precision, at the actual inputs.
+    x = theta.numpy().astype(np.float64)[1:]
+    h = np.minimum(np.sin(x/2)**2, np.cos(x/2)**2)
+    ref = np.sqrt(1.643)*np.sin(np.pi*h)/np.abs(np.sin(x))
+    assert field.real[0] == 0.
+    np.testing.assert_allclose(field.real.numpy()[1:], ref, rtol=8e-7)
+    np.testing.assert_array_equal(field.imag.numpy(), 0.)
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_half_wave_dipole_axis_gradient(reverse):
+    """The one-sided polar slopes are opposite and nonzero."""
+    offsets = np.array([1e-7, 1e-6, 9.99e-6, 1.001e-5, 1e-4])
+    theta = mi.Float(np.r_[offsets, np.pi-offsets].astype(np.float32))
+    dr.enable_grad(theta)
+    field = v_hw_dipole_pattern(theta, mi.Float(0.)).real
+    if reverse:
+        dr.backward(dr.sum(field))
+        grad = dr.grad(theta)
+    else:
+        dr.forward(theta)
+        grad = dr.grad(field)
+    # The first correction to the limiting slope is O(offset**2).
+    slope = np.sqrt(1.643)*np.pi/4
+    ref = slope*np.sign(np.cos(theta.numpy()))
+    np.testing.assert_allclose(grad.numpy(), ref, rtol=8e-7)
 
 
 ###########################################
