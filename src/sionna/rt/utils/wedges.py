@@ -155,33 +155,15 @@ def wedge_geometry(mesh: mi.MeshPtr | mi.Mesh,
     # If the wedge is a screen, then the normals are opposite
     nn[prim0 == primn] *= -1
 
-    # The normals are oriented such that the interior angle of the
-    # wedge is <= pi.
-    # To ensure this, we need a point on each face.
-
-    # Read the vertices of the 0-face primitive
-    prim0_indices = mesh.face_indices(prim0, active)
-    v00 = mesh.vertex_position(prim0_indices.x, active)
-    v01 = mesh.vertex_position(prim0_indices.y, active)
-    v02 = mesh.vertex_position(prim0_indices.z, active)
-    f0 = (v00 + v01 + v02)/3.
-
-    # Read the vertices of the 1-face primitive
-    primn_indices = mesh.face_indices(primn, active)
-    vn0 = mesh.vertex_position(primn_indices.x, active)
-    vn1 = mesh.vertex_position(primn_indices.y, active)
-    vn2 = mesh.vertex_position(primn_indices.z, active)
-    fn = (vn0 + vn1 + vn2)/3.
-
-    flip_n0 = dr.dot(n0, fn - e0) > EPSILON_FLOAT
-    n0 = dr.select(flip_n0, -n0, n0)
-    flip_nn = dr.dot(nn, f0 - e0) > EPSILON_FLOAT
-    nn = dr.select(flip_nn, -nn, nn)
-
-    # The edge vector is oriented such that n0 x e = t0, where t0
-    # is oriented toward the interior of the wedge.
-    t0 = dr.cross(n0, e_hat)
-    flip_e = dr.dot(t0, f0 - e0) < -EPSILON_FLOAT
+    # The two incident faces traverse their common edge in opposite
+    # directions. A negative turn means that both normals point into
+    # the smaller sector. Reverse them together with the edge so that
+    # n0 x e_hat still points into face 0. Computing the turn locally
+    # avoids rounding world-space centroids off the plane of a face.
+    turn = dr.dot(dr.cross(n0, nn), e_hat)
+    flip_e = (prim0 != primn) & (turn < -EPSILON_FLOAT)
+    n0 = dr.select(flip_e, -n0, n0)
+    nn = dr.select(flip_e, -nn, nn)
     e_hat = dr.select(flip_e, -e_hat, e_hat)
     o = dr.select(flip_e, e1, e0)
 
