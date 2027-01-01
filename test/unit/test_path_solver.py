@@ -374,6 +374,38 @@ def _diffuse_power_riemann_ref(
     return float(np.sum(np.abs(a_np) ** 2))
 
 
+@pytest.mark.parametrize("deterministic", [False, True])
+def test_specular_suffix_keeps_distinct_diffuse_samples(deterministic):
+    """Different diffuse points can share the same reflecting plane."""
+    scene = load_scene(sionna.rt.scene.box, merge_shapes=False)
+    scene.get("box").radio_material.scattering_coefficient = 0.7
+    _iso_v_arrays(scene)
+    scene.add(Transmitter("tx", [4., 3., 1.5]))
+    rx = [1., 2., 1.]
+    scene.add(Receiver("rx", rx))
+
+    solver = PathSolver(deterministic=deterministic)
+    paths = solver(scene, samples_per_src=1024, max_depth=2,
+                   max_num_paths_per_src=2048, los=False,
+                   specular_reflection=True, diffuse_reflection=True,
+                   refraction=False, seed=1)
+    first, second = paths.interactions.numpy().reshape(2, -1)
+    mask = ((first == InteractionType.DIFFUSE)
+            & (second == InteractionType.SPECULAR))
+    points, mirrors = paths.vertices.numpy().reshape(2, -1, 3)[:, mask]
+    # There are only six possible final planes. Each diffuse point
+    # contributes its own sample even if the final plane is the same.
+    assert np.unique(points, axis=0).shape[0] > 6
+
+    # The suffix still needs the image method. Reflection in this
+    # axis-aligned box only flips the normal component of the ray.
+    incoming = mirrors - points
+    outgoing = rx - mirrors
+    incoming /= np.linalg.norm(incoming, axis=1, keepdims=True)
+    outgoing /= np.linalg.norm(outgoing, axis=1, keepdims=True)
+    assert np.allclose(np.abs(incoming), np.abs(outgoing), atol=5e-4)
+
+
 def test_diffuse_reflection_sanity():
     r"""
     Diffuse-only bounce on ``simple_reflector`` with ITU brick (5 cm),
@@ -452,27 +484,6 @@ def test_diffuse_reflection_sanity():
     )
 
     assert np.isclose(power_rt, power_ref, rtol=5e-2)
-
-
-def test_specular_suffix_keeps_distinct_diffuse_samples():
-    """Different diffuse points can share the same reflecting plane."""
-    scene = load_scene(sionna.rt.scene.box, merge_shapes=False)
-    scene.get("box").radio_material.scattering_coefficient = 0.7
-    _iso_v_arrays(scene)
-    scene.add(Transmitter("tx", [4., 3., 1.5]))
-    scene.add(Receiver("rx", [1., 2., 1.]))
-
-    paths = PathSolver()(scene, samples_per_src=1024, max_depth=2,
-                         max_num_paths_per_src=2048, los=False,
-                         specular_reflection=True, diffuse_reflection=True,
-                         refraction=False, seed=1)
-    first, second = paths.interactions.numpy().reshape(2, -1)
-    mask = ((first == InteractionType.DIFFUSE)
-            & (second == InteractionType.SPECULAR))
-    points = paths.vertices.numpy().reshape(2, -1, 3)[0, mask]
-    # There are only six possible final planes. Each diffuse point
-    # contributes its own sample even if the final plane is the same.
-    assert np.unique(points, axis=0).shape[0] > 6
 
 
 def test_diffuse_probability_compensation_unbiased():

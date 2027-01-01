@@ -251,11 +251,6 @@ class SBDeterministicCandidateGenerator(SBCandidateGenerator):
             dr.arange(mi.UInt32, num_sources),
         )
 
-        # Store `is_non_specular` (= valid) in the most significant bit of the
-        # output offset array, so that we don't have to recompute it in Step 3.
-        # This saves us a shadow ray trace.
-        output_offset |= (mi.UInt32(1) & is_non_specular) << 31
-
         ########################################################################
         # Step 3: re-compute the paths and actually output them.
         ########################################################################
@@ -348,8 +343,7 @@ class SBDeterministicCandidateGenerator(SBCandidateGenerator):
         # Store direction of departure
         k_tx = dr.copy(ray.d)
 
-        # Boolean indicating if the sample is a specular chain, i.e., if it
-        # consists only of specular chains.
+        # Only chains with no diffuse interaction can share a candidate.
         specular_chain = dr.full(mi.Bool, True, num_samples)
 
         samples_data = None
@@ -521,7 +515,8 @@ class SBDeterministicCandidateGenerator(SBCandidateGenerator):
             # Paths counting or storage.
             # A path is stored if:
             # - It is a new specular chain
-            # - It is valid, i.e., it connects to a target
+            # - A diffuse point connects directly to a target
+            # - A suffix after a diffuse point can reach a target
             ########################################################
 
             if dr.hint(counting_mode, mode="scalar"):
@@ -657,7 +652,11 @@ class SBDeterministicCandidateGenerator(SBCandidateGenerator):
 
                     # Record the hash table indices for this path so that we can
                     # check in Step 2 whether this thread actually won the race.
-                    store = active & (valid | new_specular)
+                    # Suffixes with distinct diffuse points bypass the
+                    # plane hash, just like direct diffuse connections.
+                    suffix = (~specular_chain & (specular | transmission)
+                              & los_visible)
+                    store = active & (valid | new_specular | suffix)
                     dr.scatter(
                         candidate_hashes, to_store, current_path_i, active=store
                     )
@@ -667,11 +666,9 @@ class SBDeterministicCandidateGenerator(SBCandidateGenerator):
                     output_offset_i = dr.gather(
                         mi.UInt32, output_offset, current_path_i, active=active
                     )
-                    # Extract the `valid` vs `new_specular` flag for this path.
-                    # This allows us to skip tracing a shadow ray, etc just
-                    # to figure out this flag.
-                    valid = (output_offset_i >> 31) > 0
-                    output_offset_i &= 0x7FFFFFFF
+                    # Only paths ending at a diffuse point were connected
+                    # directly in Step 1. Suffixes need the image method.
+                    valid = diffuse
 
                     # Note: all output space constraints and max paths per
                     # source were already enforced when assigning the output
@@ -702,9 +699,6 @@ class SBDeterministicCandidateGenerator(SBCandidateGenerator):
 
             # Spawn rays for next iteration
             ray = si_scene.spawn_ray(d=k_world)
-
-            # Reset the value of specular_chain in case of a diffuse reflection
-            specular_chain |= diffuse
 
         if dr.hint(counting_mode, mode="scalar"):
             return candidate_hashes, min_thread_index_per_hash
