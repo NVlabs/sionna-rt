@@ -805,6 +805,31 @@ def test_random_positions():
         for cell_ind in samples_cell_ind[tx]:
             assert cell_to_tx_ideal[cell_ind[0], cell_ind[1]] == tx
 
+def test_sinr_preserves_weak_interference():
+    """A weak interferer below one RSS ulp can still dominate the noise."""
+    scene = load_scene()
+    scene.bandwidth = 1e6
+    for i in range(3):
+        scene.add(Transmitter(name=f"tx{i}", position=mi.Point3f(i, 0, 2),
+                              power_dbm=30.0))
+    rm = PlanarRadioMap(
+        scene, cell_size=mi.Point2f(1.0), size=mi.Point2f(3.0, 1.0),
+        center=mi.Point3f(0.0, 0.0, 1.0), orientation=mi.Point3f(0.0),
+    )
+
+    # One watt per transmitter. Rotate the dominant link across the cells.
+    s, x, y = 2.0**-14, 2.0**-40, 2.0**-41
+    gains = mi.Float([s, y, x, x, s, y, y, x, s])
+    dr.scatter(rm.path_gain.array, gains, dr.arange(mi.UInt, 9))
+    rss = rm.rss.numpy().astype(np.float64)
+    noise = float(scene.thermal_noise_power[0])
+    expected = np.stack([
+        row / (noise + np.delete(rss, i, axis=0).sum(axis=0))
+        for i, row in enumerate(rss)
+    ])
+    np.testing.assert_allclose(rm.sinr.numpy(), expected, rtol=1e-6)
+
+
 def test_sinr_map():
     """Test SINR map"""
 
