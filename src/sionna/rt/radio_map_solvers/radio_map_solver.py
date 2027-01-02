@@ -823,6 +823,17 @@ class RadioMapSolver:
 
         return wedges
 
+    @staticmethod
+    def _hit_before_wedge(hit, wedges: WedgeGeometry) -> mi.Bool:
+        """Test a closest hit on a finite ray aimed at the sampled edge."""
+        # Roundoff can put the endpoint just inside the shadow ray.
+        # Both incident triangles end at the edge. Keep all other faces,
+        # including earlier blockers on the same mesh.
+        on_wedge = (hit.shape == mi.ShapePtr(wedges.shape)) & (
+            (hit.prim_index == wedges.prim0) | (hit.prim_index == wedges.primn)
+        )
+        return hit.is_valid() & ~on_wedge
+
     @dr.syntax
     def _evaluate_first_order_diffraction(
         self,
@@ -939,8 +950,8 @@ class RadioMapSolver:
         while dr.hint(active_s1, mode=self.loop_mode):
             # Mark intersections with the scene
             si = scene.mi_scene.ray_intersect(ray_occ, active=active_s1)
-            hit_scene |= si.is_valid() &\
-                (si.shape != radio_map.measurement_surface)
+            before_edge = self._hit_before_wedge(si, sampled_wedges)
+            hit_scene |= before_edge & (si.shape != radio_map.measurement_surface)
             # Test for visibility with an offset diffraction point
             # to avoid leakage
             si_vis = scene.mi_scene.ray_intersect(vis_ray1, active=active_s1)
@@ -948,7 +959,7 @@ class RadioMapSolver:
                 (si_vis.shape != radio_map.measurement_surface)
             # Deactivate ray if it hit the scene (occluded) or if it didn't hit
             # anything (reached the diffraction point without obstruction)
-            active_s1 &= ~hit_scene & si.is_valid()
+            active_s1 &= ~hit_scene & before_edge
             ray_occ = si.spawn_ray_to(diff_point)
             vis_ray1 = si_vis.spawn_ray_to(diff_point_offset)
         valid_path = ~hit_scene
@@ -990,9 +1001,10 @@ class RadioMapSolver:
                 # Ensure that the segment from the diffraction to the
                 # measurement surface is not occluded by the scene
                 ray_to_plane = spawn_ray_to(si_mp.p, diff_point)
-                valid_path &= ~scene.mi_scene.ray_test(
+                hit = scene.mi_scene.ray_intersect_preliminary(
                     ray_to_plane, coherent=False, active=valid_path
                 )
+                valid_path &= ~self._hit_before_wedge(hit, sampled_wedges)
                 del ray_to_plane
                 # Test for visibility with an offset diffraction point
                 # to avoid leakage

@@ -15,7 +15,8 @@ import sionna.rt as rt
 from sionna.rt import load_scene, Transmitter, PlanarArray, ITURadioMaterial,\
     Receiver, PathSolver, RadioMapSolver, BackscatteringPattern, PlanarRadioMap,\
     MeshRadioMap
-from sionna.rt.utils import dbm_to_watt, load_mesh, transform_mesh, WedgeGeometry
+from sionna.rt.utils import dbm_to_watt, load_mesh, transform_mesh, WedgeGeometry,\
+    spawn_ray_to
 
 
 ####################################################
@@ -96,6 +97,39 @@ def test_radio_map_solver_rejects_malformed_precoding_vec(
         solver(scene,
                precoding_vec=(mi.Float([1.0, 0.0]), mi.Float([0.0, 0.0])),
                **common)
+
+
+def test_visibility_to_diffraction_edge():
+    """Only hits strictly before the sampled edge block a shadow ray."""
+    # pylint: disable=protected-access
+    scene = load_scene(rt.scene.simple_wedge, merge_shapes=False).mi_scene
+    mesh = scene.shapes()[0]
+    wedge = WedgeGeometry.build_with_size(1)
+    wedge.shape = mi.MeshPtr(mesh)
+    wedge.prim0 = mi.UInt(2)
+    wedge.primn = mi.UInt(1)
+
+    # The two faces lie on x=0 and y=0. Every point strictly between
+    # the origin and the vertical edge has x<0 and y<0.
+    d = dr.arange(mi.Float, 1, 101) * 0.001
+    start = mi.Point3f(-d, -d, -1.)
+    target = mi.Point3f(0., 0., -0.99)
+    ray = spawn_ray_to(start, target)
+    for hit in (scene.ray_intersect(ray), scene.ray_intersect_preliminary(ray)):
+        assert not dr.any(RadioMapSolver._hit_before_wedge(hit, wedge))
+
+    # A different mesh crosses the same segments halfway to the edge.
+    # Its primitive index also occurs in the wedge.
+    screen = mi.Mesh("screen", 4, 2)
+    params = mi.traverse(screen)
+    params["vertex_positions"] = [-1., -1., -0.995, 1., -1., -0.995,
+                                  1., 0., -0.995, -1., 0., -0.995]
+    params["faces"] = [0, 1, 2, 0, 2, 3]
+    params.update()
+    blocked = mi.load_dict({"type": "scene", "screen": screen, "wedge": mesh})
+    hit = blocked.ray_intersect_preliminary(ray)
+    assert dr.all(hit.prim_index == wedge.primn)
+    assert dr.all(RadioMapSolver._hit_before_wedge(hit, wedge))
 
 
 def test_radio_map_solver_rejects_stale_modified_scene(
