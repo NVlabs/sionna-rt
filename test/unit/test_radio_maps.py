@@ -355,6 +355,31 @@ def test_diffraction_integration_weight_matches_finite_difference():
     assert np.isclose(w_ad, w_flipped, rtol=1e-6)
 
 
+def test_planar_map_los_preserves_specular_reflections():
+    """Recording a direct crossing must leave the reflected ray unchanged."""
+    scene = load_scene(rt.scene.floor_wall, merge_shapes=False)
+    scene.edit(remove=[scene.objects["wall"]])
+    scene.tx_array = default_array()
+    scene.add(Transmitter("tx", position=mi.Point3f(0., 0., 1.5)))
+    solver = RadioMapSolver()
+    common = {
+        "center": mi.Point3f(0., 0., 1.), "orientation": mi.Point3f(0.),
+        "size": mi.Point2f(16., 12.), "cell_size": mi.Point2f(0.125),
+        "samples_per_tx": 2048, "specular_reflection": True,
+        "diffuse_reflection": False, "refraction": False,
+    }
+
+    direct = solver(scene, los=True, max_depth=0, **common).path_gain.numpy()
+    reflected = solver(scene, los=False, max_depth=1,
+                       **common).path_gain.numpy()
+    both = solver(scene, los=True, max_depth=1, **common).path_gain.numpy()
+
+    # Ray 1882 returns just above y = 1.25 m. A normal offset at its
+    # direct crossing puts the return in the cell immediately below it.
+    assert reflected[0, 58, 72] > 0
+    np.testing.assert_allclose(both, direct + reflected, rtol=1e-5, atol=0.)
+
+
 def test_planar_radio_map_path_gain_invariant_to_normal_flip():
     """Planar non-diffracted weights use |cos θ|, so flipping the surface
     normal leaves the accumulated path gain unchanged.
