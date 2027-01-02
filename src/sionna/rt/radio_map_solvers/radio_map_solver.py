@@ -716,37 +716,24 @@ class RadioMapSolver:
                 # Store wedge directly at index corresponding to the last hash.
                 dr.scatter(wedges, wedges_, counter_ind, store_wedges)
 
-            # Each interaction processes either an interaction with the scene
-            # or an interaction with the measurement plane.
-            # `mp_int` is set to `True` if the interaction is with the measurement
-            # plane.
-            # `scene_int` is set to `True` if the interaction is with the scene.
-            # If the radio map is planar, then test interaction with the measurement
-            # plane. Otherwise, the measurement surface is assumed to be part of
-            # the scene and we only need to check that it has hit the measurement surface.
-            si_mp = None
+            # A planar map is separate from the scene. Record the crossing
+            # and keep the original scene hit. Spawning a ray at the plane
+            # would offset its origin and shift subsequent interactions.
             if dr.hint(isinstance(radio_map, PlanarRadioMap), mode="scalar"):
                 si_mp = radio_map.measurement_surface.ray_intersect(
                     ray, active=active
                 )
-                # An intersection with the measurement plane is valid only if
-                # (i) it was not obstructed by the scene, and (ii) the intersection
-                # is valid.
-                mp_int = active & si_mp.is_valid() & (si_mp.t < si_scene.t)
-                # Ignore interaction with measurement plane if LoS is disabled
-                mp_int &= ((depth > 0) | los_enabled)
+                map_hit = active & si_mp.is_valid() & (si_mp.t < si_scene.t)
+                mp_int = mi.Bool(False)
             else:
-                # The measurement surface is part of the scene
+                # A mesh sensor is part of the scene and needs a new ray
+                # to find the next intersection beyond the sensor.
                 si_mp = si_scene
                 mp_int = active & si_mp.is_valid() \
                          & (si_mp.shape == radio_map.measurement_surface)
+                map_hit = mp_int
 
-            # Update the radio map
-            # The radio map is not updated if LoS is disabled and it is a
-            # LoS interaction with the measurement surface
-            # Note that we need to redo the LoS test to handle the case where
-            # the measurement surface is part of the scene
-            update_radio_map = mp_int & ((depth > 0) | los_enabled)
+            update_radio_map = map_hit & ((depth > 0) | los_enabled)
             radio_map.add_paths(e_fields,
                                 array_w,
                                 si_mp,
@@ -761,8 +748,7 @@ class RadioMapSolver:
             # if it is part of the scene)
             active &= si_scene.is_valid()
 
-            # It is an interaction with the scene if (i) the ray has hit the scene
-            # and (ii) it has not hit the measurement plane
+            # Only a mesh sensor can take the place of a material hit.
             scene_int = active & ~mp_int
 
             # Sample the BSDF
@@ -783,8 +769,11 @@ class RadioMapSolver:
 
             # Spawn rays for next iteration
             ray_scene_int = si_scene.spawn_ray(d=s.wo)
-            ray_mp_int = si_mp.spawn_ray(d=ray.d)
-            ray = dr.select(scene_int, ray_scene_int, ray_mp_int)
+            if dr.hint(isinstance(radio_map, PlanarRadioMap), mode="scalar"):
+                ray = ray_scene_int
+            else:
+                ray_mp_int = si_mp.spawn_ray(d=ray.d)
+                ray = dr.select(scene_int, ray_scene_int, ray_mp_int)
             depth = dr.select(scene_int, depth + 1, depth)
             active &= (depth <= max_depth)
             active &= mp_int | (interaction_type != InteractionType.NONE)
